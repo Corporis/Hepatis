@@ -17,9 +17,11 @@ pub mod keys;
 pub mod layout;
 pub mod pasteboard;
 pub mod pins;
+pub mod preview;
 pub mod search;
 pub mod settings;
 pub mod store;
+pub mod thumbnail;
 
 pub use app::{App, Effect, Target};
 pub use history::History;

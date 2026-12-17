@@ -19,7 +19,8 @@ Early. The logic is written and tested: what is recorded, deduplication,
 search, pins, every key of the popup. The app builds on a Mac and has not
 been used yet; [`spec/unresolved.md`](spec/unresolved.md) lists what that
 first run has to show, and [`spec/features.toml`](spec/features.toml) what
-is still missing (settings window, thumbnails, preview).
+is still missing (text recognition in images, the item editor, application
+icons).
 
 ## Build
 

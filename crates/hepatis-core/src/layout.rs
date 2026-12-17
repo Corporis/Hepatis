@@ -13,6 +13,8 @@ pub const APP_ICON_SIZE: f64 = 15.0;
 pub const SWATCH_SIZE: f64 = 12.0;
 pub const THUMBNAIL_MAX_WIDTH: f64 = 340.0;
 pub const ROW_TRAILING_PADDING: f64 = 10.0;
+/// Above and below a thumbnail in its row.
+pub const IMAGE_ROW_PADDING: f64 = 5.0;
 /// Opacity of the accent colour behind the selected row, and of the
 /// shortcut at a row's right.
 pub const SELECTION_OPACITY: f64 = 0.8;

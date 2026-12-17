@@ -417,6 +417,13 @@ impl History {
         self.limit(settings.history_size)
     }
 
+    /// The whole text of an item, as the preview shows it: the paths of
+    /// files, else plain text. Empty when only rich text holds it.
+    pub fn preview_text(&self, id: i64) -> Result<String> {
+        let data = self.store.all_data(id)?;
+        Ok(Reading::plain(&data).previewable_text())
+    }
+
     pub fn data(&self, id: i64, kind: &str) -> Result<Option<Vec<u8>>> {
         self.store.data(id, kind)
     }

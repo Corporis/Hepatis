@@ -11,9 +11,13 @@ is an assumption the code makes.
   AppKit panel with GPUI content.
 - **Paste timing.** ⌘V is posted 50 ms after the popup closes. Maccy posts at
   once; whether the delay is needed, or too short, is not known.
-- **Resizing.** The popup is resized as the list changes. Maccy keeps the top
-  edge still and animates for 0.2 s; here the edge that stays is whichever
-  GPUI's `resize` keeps, and nothing animates.
+- **Resizing.** The popup is resized as the list changes and widened for
+  the preview by setting the NSWindow's frame through its animator (0.2 s),
+  keeping the top edge still as Maccy does. GPUI cannot move a window, so
+  this goes around it; assumed GPUI follows the frame as it animates.
+- **Images.** Thumbnails are read off the main thread with the `image`
+  crate (HEIC through ImageIO); every image of the history is kept in
+  memory once read, the whole image too, for the preview.
 - **The clear alert** is GPUI's prompt on the popup. Assumed: it shows over a
   non-activating panel. It has no "Don't ask again" box.
 - **Menu bar icon position.** The popup opens under the pointer's x, just

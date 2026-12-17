@@ -231,15 +231,17 @@ note = "Built on a Mac in CI; not yet seen running. Panes are chosen from a row 
 
 [[feature]]
 id = "HEP-IMG-001"
-title = "Images show as thumbnails; their text is recognised for search"
-status = "todo"
-note = "Images are recorded and written back; the row is blank, as Maccy's is before OCR."
+title = "Images show as thumbnails in their rows: at most 340 points wide and the image height tall, 5 points above and below; PNG, JPEG, TIFF and HEIC"
+status = "partial"
+evidence = "hepatis-core thumbnail::tests; app images.rs, popup.rs"
+note = "Built on a Mac in CI; not yet seen running. The text in images is not recognised yet (OCR), so an image cannot be found by search."
 
 [[feature]]
 id = "HEP-PREV-001"
-title = "Preview beside the popup, after a delay or on its shortcut"
-status = "todo"
-note = "The shortcut toggles the state; nothing is drawn."
+title = "Preview beside the popup: Pin and Delete, the whole text or image, application, dimensions, size, first and last copy, number of copies; opens after the delay or on its shortcut, on the left when the right has no room"
+status = "partial"
+evidence = "hepatis-core app::tests (the_preview_opens_by_itself_after_the_delay and the five after it), preview::tests; app preview.rs"
+note = "Built on a Mac in CI; not yet seen running. Its width cannot be dragged; text over 10,000 characters is cut, as in Maccy; no item editor, no copy of recognised text."
 
 [[feature]]
 id = "HEP-ICON-001"

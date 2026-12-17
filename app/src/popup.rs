@@ -2,22 +2,29 @@
 //! the history, and the footer.
 
 use std::borrow::Cow;
+use std::ffi::c_void;
 use std::ops::Range;
+use std::ptr::NonNull;
+use std::sync::Arc;
 
 use gpui::{
     AssetSource, Bounds, ClickEvent, Context, Div, ElementInputHandler, EntityInputHandler,
     FocusHandle, FontStyle, FontWeight, HighlightStyle, InteractiveElement, IntoElement,
     KeyDownEvent, ModifiersChangedEvent, ParentElement, Pixels, Render, ScrollHandle, SharedString,
     Stateful, StatefulInteractiveElement, Styled, StyledText, Subscription, UTF16Selection,
-    UnderlineStyle, Window, canvas, div, prelude::FluentBuilder, px, size, svg,
+    UnderlineStyle, Window, canvas, div, img, prelude::FluentBuilder, px, svg,
 };
 use hepatis_core::footer::Entry;
 use hepatis_core::keys::{Key, Mods, row_shortcuts, visible_shortcut};
+use hepatis_core::layout::Rect;
 use hepatis_core::layout::{self, Chrome, Metrics};
 use hepatis_core::settings::{HighlightMatch, PinTo, Settings};
 use hepatis_core::{Effect, Target};
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 use crate::hotkey::{key_of, mods_of};
+use crate::images::{self, Picture};
+use crate::preview::{self, TextCache};
 use crate::shell::{self, Shell};
 use crate::theme::Theme;
 
@@ -58,14 +65,24 @@ fn footer_height(app: &hepatis_core::App, metrics: Metrics) -> f64 {
 }
 
 /// How tall the popup wants to be for what it shows now.
-pub fn height(app: &hepatis_core::App, metrics: Metrics) -> f64 {
-    let (pinned, unpinned) = (app.history.pinned_rows().len(), app.history.unpinned_rows().len());
-    let mut list = (pinned + unpinned) as f64 * metrics.item_height;
-    if pinned > 0 && unpinned > 0 {
+pub fn height(shell: &Shell) -> f64 {
+    let (app, metrics) = (&shell.app, shell.metrics);
+    let (pinned, unpinned) = (app.history.pinned_rows(), app.history.unpinned_rows());
+    let mut list: f64 =
+        pinned.iter().chain(&unpinned).map(|row| images::row_height(shell, row.item)).sum();
+    if !pinned.is_empty() && !unpinned.is_empty() {
         list += SEPARATOR_HEIGHT;
     }
     let chrome = Chrome { header: header_height(app), footer: footer_height(app, metrics) };
     layout::popup_height(list, chrome, metrics, &app.settings, app.preview_open())
+}
+
+/// What stands in a row in place of its title.
+enum RowImage {
+    Title,
+    /// Still being read: the row keeps its room.
+    Loading,
+    Thumbnail(Arc<gpui::Image>, (f64, f64)),
 }
 
 pub struct Popup {
@@ -77,6 +94,13 @@ pub struct Popup {
     field: Option<Bounds<Pixels>>,
     /// The popup closes when it loses the keyboard, once it has had it.
     was_active: bool,
+    /// The window's NSView, to move it: GPUI only resizes from the bottom left.
+    view: Option<NonNull<c_void>>,
+    /// The preview is drawn, and on which side: on the left when the right
+    /// would leave the screen.
+    preview_shown: bool,
+    preview_left: bool,
+    preview_text: TextCache,
     _activation: Subscription,
 }
 
@@ -89,12 +113,20 @@ impl Popup {
                 cx.defer(shell::close);
             }
         });
+        let view = match window.window_handle().map(|handle| handle.as_raw()) {
+            Ok(RawWindowHandle::AppKit(handle)) => Some(handle.ns_view),
+            _ => None,
+        };
         Self {
             focus: cx.focus_handle(),
             marked: String::new(),
             scroll: ScrollHandle::new(),
             field: None,
             was_active: false,
+            view,
+            preview_shown: false,
+            preview_left: false,
+            preview_text: TextCache::default(),
             _activation: activation,
         }
     }
@@ -104,7 +136,7 @@ impl Popup {
     }
 
     /// Effects may close this window, so they wait until the event is over.
-    fn later(effects: Vec<Effect>, cx: &mut Context<Self>) {
+    pub fn later(effects: Vec<Effect>, cx: &mut Context<Self>) {
         if !effects.is_empty() {
             cx.defer(move |cx| shell::perform(effects, cx));
         }
@@ -121,14 +153,43 @@ impl Popup {
         Self::later(effects, cx);
     }
 
-    /// Makes the window as tall as its list, up to the size the user chose.
-    pub fn fit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Makes the window as tall as its list, up to the size the user chose,
+    /// keeping its top edge still; and wider by the preview while it shows.
+    pub fn fit(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         let shell = cx.global::<Shell>();
-        let wanted = px(height(&shell.app, shell.metrics) as f32);
-        let now = window.bounds().size;
-        if (now.height - wanted).abs() > px(0.5) {
-            window.resize(size(now.width, wanted));
+        let settings = &shell.app.settings;
+        let (content, extra) = (settings.window_size.0, settings.preview_width);
+        let preview = shell.app.preview_open();
+        let wanted = height(shell);
+        let Some(view) = self.view else { return };
+        let Some((frame, screen)) = hepatis_macos::window::frame(view) else { return };
+        let mut x = frame.x;
+        if preview != self.preview_shown {
+            if preview {
+                self.preview_left = frame.x + content + extra > screen.max_x();
+                if self.preview_left {
+                    x -= extra;
+                }
+            } else if self.preview_left {
+                x += extra;
+                self.preview_left = false;
+            }
+            self.preview_shown = preview;
         }
+        let width = content + if preview { extra } else { 0.0 };
+        let to = Rect::new(x, frame.max_y() - wanted, width, wanted);
+        let same = (to.x - frame.x).abs() < 0.5
+            && (to.width - frame.width).abs() < 0.5
+            && (to.height - frame.height).abs() < 0.5;
+        if same {
+            return;
+        }
+        // AppKit reports the resize to GPUI at once, which must not be in
+        // the middle of an update: it waits for this one to end.
+        cx.spawn(async move |_, _| {
+            hepatis_macos::window::set_frame(view, to, layout::RESIZE_SECONDS);
+        })
+        .detach();
     }
 
     pub fn scroll_to(&mut self, id: i64, cx: &mut Context<Self>) {
@@ -207,8 +268,8 @@ impl Popup {
     fn listeners(row: Stateful<Div>, target: Target, cx: &mut Context<Self>) -> Stateful<Div> {
         row.on_hover(cx.listener(move |_, hovered: &bool, _, cx| {
             if *hovered {
-                cx.global_mut::<Shell>().app.hovered(target);
-                cx.notify();
+                let effects = cx.global_mut::<Shell>().app.hovered(target);
+                Self::later(effects, cx);
             }
         }))
         .on_click(cx.listener(move |_, _: &ClickEvent, window, cx| {
@@ -266,23 +327,41 @@ impl Render for Popup {
         struct Line {
             target: Target,
             title: StyledText,
+            /// A thumbnail in place of the title, and the row's height.
+            image: RowImage,
+            height: f64,
             shortcut: Option<String>,
             selected: bool,
         }
-        let line = |row: &hepatis_core::history::Row<'_>| {
+        let mut missing = Vec::new();
+        let mut line = |row: &hepatis_core::history::Row<'_>| {
             let target = Target::Item(row.item.id);
             let shortcut = row.key.and_then(|key| {
                 visible_shortcut(&row_shortcuts(key, settings), held).map(|s| s.to_string())
             });
+            // An image nothing can read shows its title, as any row.
+            let image = match (row.item.has_image(), shell.images.get(row.item.id)) {
+                (false, _) | (true, Some(Picture::Failed)) => RowImage::Title,
+                (true, Some(Picture::Ready(ready))) => {
+                    RowImage::Thumbnail(ready.thumbnail.clone(), ready.points)
+                }
+                (true, Some(Picture::Loading)) => RowImage::Loading,
+                (true, None) => {
+                    missing.push(row.item.id);
+                    RowImage::Loading
+                }
+            };
             Line {
                 target,
                 title: title(&row.item.title, row.highlight, settings, &theme),
+                image,
+                height: images::row_height(shell, row.item),
                 shortcut,
                 selected: selection == Some(target),
             }
         };
-        let pinned: Vec<Line> = app.history.pinned_rows().iter().map(line).collect();
-        let unpinned: Vec<Line> = app.history.unpinned_rows().iter().map(line).collect();
+        let pinned: Vec<Line> = app.history.pinned_rows().iter().map(&mut line).collect();
+        let unpinned: Vec<Line> = app.history.unpinned_rows().iter().map(&mut line).collect();
         let (first, second) =
             if settings.pin_to == PinTo::Top { (pinned, unpinned) } else { (unpinned, pinned) };
         let footer: Vec<(Entry, bool)> = app
@@ -298,10 +377,20 @@ impl Render for Popup {
             let add = |lines: Vec<Line>, rows: &mut Vec<Stateful<Div>>| {
                 for line in lines {
                     let shortcut_color = if line.selected { theme.on_accent } else { theme.text };
+                    let content = match line.image {
+                        RowImage::Thumbnail(thumbnail, (w, h)) => div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(img(thumbnail).w(px(w as f32)).h(px(h as f32))),
+                        // Still being read: the row keeps its room.
+                        RowImage::Loading => div().flex_1(),
+                        RowImage::Title => div().flex_1().min_w_0().truncate().child(line.title),
+                    };
                     let row = self
                         .row(line.target, line.selected, &theme, shell)
+                        .h(px(line.height as f32))
                         .pl(leading)
-                        .child(div().flex_1().min_w_0().truncate().child(line.title))
+                        .child(content)
                         .children(line.shortcut.map(|shortcut| {
                             div()
                                 .flex_none()
@@ -411,15 +500,81 @@ impl Render for Popup {
             })
             .when(show_search, |header| header.child(field));
 
+        // The preview, read out before the listeners need the context.
+        let app = &cx.global::<Shell>().app;
+        let preview = app.preview_open().then(|| app.selected_item()).flatten();
+        let preview = preview.and_then(|id| app.history.get(id)).cloned();
+        let content_width = px(app.settings.window_size.0 as f32);
+        let preview_width = app.settings.preview_width as f32;
+        let preview_left = self.preview_left;
+        let image_height = app.settings.image_max_height;
+        let preview_text = preview
+            .as_ref()
+            .filter(|item| !item.has_image())
+            .map(|item| self.preview_text.text(cx.global::<Shell>(), item));
+        if let Some(item) = preview.as_ref().filter(|item| item.has_image()) {
+            missing.push(item.id);
+        }
+        let scale = window.scale_factor();
+        cx.defer(move |cx| {
+            let shell = cx.global_mut::<Shell>();
+            let history = &shell.app.history;
+            let exists = |id| history.get(id).is_some();
+            shell.images.prune(image_height, exists);
+            if !missing.is_empty() {
+                images::load(missing, scale, cx);
+            }
+        });
+        let preview = preview.map(|item| {
+            let pane = preview::render(&item, preview_text, &theme, preview_width - 24.0, cx);
+            div().w(px(preview_width)).h_full().flex_none().child(pane)
+        });
+
         let entity = cx.entity();
         let focus = self.focus.clone();
+        let list = div()
+            .w(content_width)
+            .h_full()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .px(padding)
+            // The search field has no element of its own to hold the
+            // keyboard: the popup does, and takes the text here.
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |bounds, (), window, cx| {
+                        window.handle_input(&focus, ElementInputHandler::new(bounds, entity), cx);
+                    },
+                )
+                .absolute()
+                .size_full(),
+            )
+            .when(show_title || show_search, |list| list.child(header))
+            .when(!show_title && !show_search, |list| list.pt(vertical))
+            .child(
+                div()
+                    .id("history")
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .children(rows),
+            )
+            .when(!footer_rows.is_empty(), |list| {
+                list.child(separator(&theme)).children(footer_rows).pb(vertical)
+            });
+        let divider =
+            preview.is_some().then(|| div().w(px(1.0)).flex_none().my_3().bg(theme.separator));
         div()
             .id("popup")
             .track_focus(&self.focus)
             .size_full()
             .flex()
-            .flex_col()
-            .px(padding)
+            .when(preview_left, |popup| popup.flex_row_reverse())
             .rounded(window_radius)
             .bg(theme.background)
             .text_color(theme.text)
@@ -434,39 +589,14 @@ impl Render for Popup {
             .on_mouse_move(cx.listener(|_, _, _, cx| {
                 let app = &mut cx.global_mut::<Shell>().app;
                 let before = app.selection();
-                app.mouse_moved();
-                if app.selection() != before {
-                    cx.notify();
+                let effects = app.mouse_moved();
+                if app.selection() != before || !effects.is_empty() {
+                    Self::later(effects, cx);
                 }
             }))
-            // The search field has no element of its own to hold the
-            // keyboard: the popup does, and takes the text here.
-            .child(
-                canvas(
-                    |_, _, _| (),
-                    move |bounds, (), window, cx| {
-                        window.handle_input(&focus, ElementInputHandler::new(bounds, entity), cx);
-                    },
-                )
-                .absolute()
-                .size_full(),
-            )
-            .when(show_title || show_search, |popup| popup.child(header))
-            .when(!show_title && !show_search, |popup| popup.pt(vertical))
-            .child(
-                div()
-                    .id("history")
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .flex_col()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.scroll)
-                    .children(rows),
-            )
-            .when(!footer_rows.is_empty(), |popup| {
-                popup.child(separator(&theme)).children(footer_rows).pb(vertical)
-            })
+            .child(list)
+            .children(divider)
+            .children(preview)
     }
 }
 

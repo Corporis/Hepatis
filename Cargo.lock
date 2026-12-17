@@ -2255,6 +2255,7 @@ dependencies = [
  "gpui_platform",
  "hepatis-core",
  "hepatis-macos",
+ "raw-window-handle",
  "tray-icon",
 ]
 
@@ -2262,6 +2263,7 @@ dependencies = [
 name = "hepatis-core"
 version = "0.1.0"
 dependencies = [
+ "image",
  "regex",
  "rusqlite",
  "serde",

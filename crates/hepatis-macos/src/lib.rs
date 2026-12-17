@@ -6,9 +6,11 @@
 #![cfg(target_os = "macos")]
 
 pub mod desktop;
+pub mod image;
 pub mod paste;
 pub mod pasteboard;
 pub mod text;
+pub mod window;
 
 /// The bundle id; also written to the pasteboard as the source of a copy.
 pub const BUNDLE_ID: &str = "dev.corporis.hepatis";

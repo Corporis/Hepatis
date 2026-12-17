@@ -44,6 +44,12 @@ pub enum Effect {
     SaveSettings,
     /// The popup shortcut changed; the system-wide one must follow.
     HotkeyChanged,
+    /// Call [`App::preview_due`] with this token after the delay: the
+    /// preview opens by itself unless something changed meanwhile.
+    PreviewAfter {
+        token: u64,
+        delay_ms: u32,
+    },
     /// The store failed.
     Failed(String),
 }
@@ -71,6 +77,13 @@ pub struct App {
     /// What the pointer rested on while the keyboard was in charge.
     hovered: Option<Target>,
     preview_open: bool,
+    /// Closed by hand: it does not open by itself again until the highlight
+    /// moves to another item.
+    preview_suppressed: bool,
+    /// Bumped whenever a pending automatic opening is called off.
+    preview_token: u64,
+    /// The highlighted item as of the last event, to see it change.
+    last_lead: Option<i64>,
     pick: Box<dyn FnMut(usize) -> usize>,
 }
 
@@ -87,6 +100,9 @@ impl App {
             keyboard_navigating: true,
             hovered: None,
             preview_open: false,
+            preview_suppressed: false,
+            preview_token: 0,
+            last_lead: None,
             pick,
         }
     }
@@ -165,8 +181,11 @@ impl App {
         self.is_open = true;
         self.keyboard_navigating = true;
         self.hovered = None;
+        self.preview_suppressed = false;
+        self.last_lead = None;
         let first = self.history.first_unpinned().or(self.history.first_pinned()).map(|i| i.id);
-        self.select(first.map(Target::Item))
+        let effects = self.select(first.map(Target::Item));
+        self.settled(effects)
     }
 
     /// The popup lost the keyboard or was closed.
@@ -177,13 +196,68 @@ impl App {
         self.keyboard_navigating = true;
         self.hovered = None;
         self.preview_open = false;
+        self.preview_token += 1;
+        self.last_lead = None;
         self.swap_clear_entry();
+    }
+
+    // The preview.
+
+    /// After every event: when the highlight moved to another item, the
+    /// preview may open by itself once the delay has passed.
+    fn settled(&mut self, mut effects: Vec<Effect>) -> Vec<Effect> {
+        let lead = self.selected_item();
+        if lead == self.last_lead {
+            return effects;
+        }
+        self.last_lead = lead;
+        self.preview_token += 1;
+        if lead.is_some() {
+            self.preview_suppressed = false;
+            if self.settings.open_preview_automatically && !self.preview_open && self.is_open {
+                effects.push(Effect::PreviewAfter {
+                    token: self.preview_token,
+                    delay_ms: self.settings.preview_delay_ms,
+                });
+            }
+        }
+        effects
+    }
+
+    /// The delay of an [`Effect::PreviewAfter`] has passed. Returns whether
+    /// the preview opened.
+    pub fn preview_due(&mut self, token: u64) -> bool {
+        let opens = token == self.preview_token
+            && self.is_open
+            && !self.preview_open
+            && !self.preview_suppressed
+            && self.settings.open_preview_automatically
+            && self.selected_item().is_some();
+        self.preview_open |= opens;
+        opens
+    }
+
+    /// The preview key. It does not open with nothing to show; closed by
+    /// hand, it stays closed for this item.
+    fn toggle_preview(&mut self) -> Vec<Effect> {
+        if !self.preview_open && self.selected_item().is_none() {
+            return Vec::new();
+        }
+        self.preview_suppressed = self.preview_open;
+        self.preview_open = !self.preview_open;
+        self.preview_token += 1;
+        Vec::new()
     }
 
     // Keys.
 
     /// The modifiers held changed.
     pub fn mods_changed(&mut self, mods: Mods) -> Vec<Effect> {
+        let effects = self.mods_changed_inner(mods);
+        self.settled(effects)
+    }
+
+    fn mods_changed_inner(&mut self, mods: Mods) -> Vec<Effect> {
         self.mods = mods;
         self.swap_clear_entry();
         if mods.is_empty() {
@@ -208,6 +282,11 @@ impl App {
     /// A key went down in the popup. `None`: the key is not for the popup and
     /// goes on to the search field.
     pub fn key_down(&mut self, key: Key, mods: Mods) -> Option<Vec<Effect>> {
+        let effects = self.key_down_inner(key, mods)?;
+        Some(self.settled(effects))
+    }
+
+    fn key_down_inner(&mut self, key: Key, mods: Mods) -> Option<Vec<Effect>> {
         self.mods = mods;
         if key == self.settings.popup_shortcut.key {
             if let Some(id) = self.pressed_shortcut_item(key, mods) {
@@ -250,10 +329,7 @@ impl App {
             Chord::PinOrUnpin => self.toggle_pin(),
             Chord::SelectCurrentItem => self.choose(mods),
             Chord::Close => vec![Effect::Close],
-            Chord::TogglePreview => {
-                self.preview_open = !self.preview_open;
-                Vec::new()
-            }
+            Chord::TogglePreview => self.toggle_preview(),
             Chord::Ignored | Chord::Unknown => {
                 if let Some(id) = self.pressed_shortcut_item(key, mods) {
                     return Some(self.choose_row(id, mods));
@@ -284,6 +360,11 @@ impl App {
     /// The search field's text changed. Call it once the typing has paused
     /// for [`crate::layout::SEARCH_THROTTLE_SECONDS`].
     pub fn set_query(&mut self, query: &str) -> Vec<Effect> {
+        let effects = self.set_query_inner(query);
+        self.settled(effects)
+    }
+
+    fn set_query_inner(&mut self, query: &str) -> Vec<Effect> {
         if !self.history.set_query(query, &self.settings) {
             return Vec::new();
         }
@@ -396,26 +477,41 @@ impl App {
 
     /// The pointer came to rest on a row or an entry. While the keyboard is
     /// in charge the highlight waits until the pointer moves.
-    pub fn hovered(&mut self, target: Target) {
+    pub fn hovered(&mut self, target: Target) -> Vec<Effect> {
         if self.keyboard_navigating {
             self.hovered = Some(target);
         } else {
             self.selection = Some(target);
         }
+        self.settled(Vec::new())
     }
 
     /// The pointer moved over the popup.
-    pub fn mouse_moved(&mut self) {
+    pub fn mouse_moved(&mut self) -> Vec<Effect> {
         self.keyboard_navigating = false;
         if let Some(target) = self.hovered.take() {
             self.selection = Some(target);
         }
+        self.settled(Vec::new())
     }
 
     /// A click on a row or an entry.
     pub fn clicked(&mut self, target: Target, mods: Mods) -> Vec<Effect> {
         self.selection = Some(target);
-        self.choose(mods)
+        let effects = self.choose(mods);
+        self.settled(effects)
+    }
+
+    /// The preview's Pin / Unpin button.
+    pub fn pin_clicked(&mut self) -> Vec<Effect> {
+        let effects = self.toggle_pin();
+        self.settled(effects)
+    }
+
+    /// The preview's Delete button.
+    pub fn delete_clicked(&mut self) -> Vec<Effect> {
+        let effects = self.delete_selection();
+        self.settled(effects)
     }
 
     // Choosing.
@@ -547,7 +643,7 @@ impl App {
             effects.push(Effect::HotkeyChanged);
         }
         effects.push(Effect::SaveSettings);
-        effects
+        self.settled(effects)
     }
 
     // Changing the history.
@@ -594,6 +690,8 @@ impl App {
         if matches!(self.selection, Some(Target::Item(id)) if self.history.get(id).is_none()) {
             self.selection = None;
         }
+        // An item that is gone starts no preview.
+        let _ = self.settled(Vec::new());
         Ok(added)
     }
 }
@@ -964,6 +1062,91 @@ mod tests {
         app.status_item_clicked(OPT);
         app.status_item_clicked(OPT | Mods::SHIFT);
         assert!(app.settings.ignore_events && app.settings.ignore_only_next_event);
+    }
+
+    fn auto_preview(copies: &[&str]) -> App {
+        let mut settings = Settings::default();
+        let history = History::load(Store::in_memory().unwrap(), &mut settings).unwrap();
+        let mut app = App::new(history, settings, Box::new(|_| 0));
+        for (n, text) in copies.iter().enumerate() {
+            let data = [Data::new(pb::STRING, *text)];
+            app.copied(&Reading::plain(&data), None, n as i64, n as i64).unwrap();
+        }
+        app.hotkey_pressed();
+        app
+    }
+
+    fn token(effects: &[Effect]) -> Option<u64> {
+        effects.iter().find_map(|effect| match effect {
+            Effect::PreviewAfter { token, delay_ms: 1500 } => Some(*token),
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn the_preview_opens_by_itself_after_the_delay() {
+        let mut app = auto_preview(&["a", "b"]);
+        let first = token(&app.opened()).expect("asked to wait");
+        assert!(app.preview_due(first));
+        assert!(app.preview_open());
+        // Moving on keeps it open and asks for nothing.
+        assert_eq!(token(&press(&mut app, Key::Down, Mods::NONE)), None);
+    }
+
+    #[test]
+    fn moving_before_the_delay_restarts_it() {
+        let mut app = auto_preview(&["a", "b"]);
+        let first = token(&app.opened()).unwrap();
+        let second = token(&press(&mut app, Key::Down, Mods::NONE)).unwrap();
+        assert!(!app.preview_due(first));
+        assert!(app.preview_due(second));
+    }
+
+    #[test]
+    fn closed_by_hand_it_waits_for_another_item() {
+        let mut app = auto_preview(&["a", "b"]);
+        let first = token(&app.opened()).unwrap();
+        app.preview_due(first);
+        press(&mut app, Key::Space, CTRL);
+        assert!(!app.preview_open());
+        // The same item does not reopen it; the next one does.
+        assert!(!app.preview_due(first));
+        let next = token(&press(&mut app, Key::Down, Mods::NONE)).unwrap();
+        assert!(app.preview_due(next));
+    }
+
+    #[test]
+    fn no_automatic_preview_when_switched_off() {
+        let mut app = app(&["a", "b"]);
+        app.settings.open_preview_automatically = false;
+        assert_eq!(token(&press(&mut app, Key::Down, Mods::NONE)), None);
+    }
+
+    #[test]
+    fn the_preview_does_not_open_on_the_footer() {
+        let mut app = app(&["a"]);
+        press(&mut app, Key::Down, Mods::NONE);
+        press(&mut app, Key::Space, CTRL);
+        assert!(!app.preview_open());
+    }
+
+    #[test]
+    fn a_closed_popup_ends_a_pending_preview() {
+        let mut app = auto_preview(&["a"]);
+        let first = token(&app.opened()).unwrap();
+        app.closed();
+        assert!(!app.preview_due(first));
+    }
+
+    #[test]
+    fn the_preview_buttons_pin_and_delete() {
+        let mut app = app(&["a", "b"]);
+        let b = id(&app, "b");
+        app.pin_clicked();
+        assert!(app.history.get(b).unwrap().is_pinned());
+        app.delete_clicked();
+        assert!(app.history.get(b).is_none());
+        assert_eq!(selected(&app), "a");
     }
 
     #[test]

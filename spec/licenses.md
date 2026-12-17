@@ -15,6 +15,8 @@ The menu bar icon and the magnifying glass are drawn in this repository.
 | global-hotkey | MIT OR Apache-2.0 | the popup shortcut |
 | async-channel | MIT OR Apache-2.0 | events into the app |
 | rusqlite (SQLite: public domain) | MIT | the history file |
+| image | MIT OR Apache-2.0 | thumbnails |
+| raw-window-handle | MIT OR Apache-2.0 OR Zlib | the popup's NSView |
 | regex | MIT OR Apache-2.0 | regexp search, ignore rules |
 | serde, toml | MIT OR Apache-2.0 | settings.toml |
 | sha2 | MIT OR Apache-2.0 | comparing contents |

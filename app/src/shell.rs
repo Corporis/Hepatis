@@ -22,6 +22,7 @@ use hepatis_macos::{desktop, paste, pasteboard, text};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
 use crate::hotkey;
+use crate::images::Images;
 use crate::popup::{self, Popup};
 use crate::settings::SettingsView;
 
@@ -46,6 +47,7 @@ pub struct Shell {
     /// The shortcut registered now, to take back when it changes.
     hotkey: Option<HotKey>,
     settings: Option<WindowHandle<SettingsView>>,
+    pub images: Images,
 }
 impl Global for Shell {}
 
@@ -117,6 +119,7 @@ pub fn run() {
             hotkeys,
             hotkey,
             settings: None,
+            images: Images::default(),
         });
         update_tray(cx);
 
@@ -320,7 +323,7 @@ fn save_settings(cx: &mut App) {
 }
 
 /// Redraws the popup and makes it as tall as its list.
-fn refresh(cx: &mut App) {
+pub fn refresh(cx: &mut App) {
     if let Some(popup) = shell(cx).popup {
         let _ = popup.update(cx, |popup, window, cx| {
             popup.fit(window, cx);
@@ -366,6 +369,17 @@ pub fn perform(effects: Vec<Effect>, cx: &mut App) {
                 if let Some(popup) = shell(cx).popup {
                     let _ = popup.update(cx, |popup, _, cx| popup.scroll_to(id, cx));
                 }
+            }
+            Effect::PreviewAfter { token, delay_ms } => {
+                cx.spawn(async move |cx| {
+                    cx.background_executor().timer(Duration::from_millis(delay_ms as u64)).await;
+                    cx.update(|cx| {
+                        if shell(cx).app.preview_due(token) {
+                            refresh(cx);
+                        }
+                    });
+                })
+                .detach();
             }
             Effect::SaveSettings => save_settings(cx),
             Effect::Failed(error) => eprintln!("hepatis: {error}"),
@@ -448,10 +462,7 @@ fn open(position: PopupPosition, cx: &mut App) {
             (Rect::new(mouse.x - 12.0, screen.visible.max_y(), 24.0, bar), screen.visible)
         }),
     };
-    let size_pt = Size {
-        width: settings.window_size.0,
-        height: popup::height(&shell_ref.app, shell_ref.metrics),
-    };
+    let size_pt = Size { width: settings.window_size.0, height: popup::height(shell_ref) };
     let origin = layout::origin(position, size_pt, &around, settings);
     // GPUI counts down from the top of the main screen.
     let bounds = Bounds {

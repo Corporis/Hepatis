@@ -8,7 +8,10 @@ use hepatis_core::layout::{Point, Rect};
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, class, msg_send};
 use objc2_app_kit::{NSColor, NSColorSpace, NSScreen, NSWorkspace};
-use objc2_foundation::{NSBundle, NSPoint, NSProcessInfo, NSRect, NSString};
+use objc2_foundation::{
+    NSBundle, NSDate, NSDateFormatter, NSDateFormatterStyle, NSPoint, NSProcessInfo, NSRect,
+    NSString,
+};
 
 /// Bundle id of the app in front, which is where a copy came from.
 pub fn front_app() -> Option<String> {
@@ -83,4 +86,21 @@ pub fn os_major() -> u32 {
 pub fn bundle_id_of(path: &std::path::Path) -> Option<String> {
     let bundle = NSBundle::bundleWithPath(&NSString::from_str(&path.to_string_lossy()))?;
     bundle.bundleIdentifier().map(|id| id.to_string())
+}
+
+/// The name an app goes by in Finder, from its bundle id.
+pub fn app_name(bundle_id: &str) -> Option<String> {
+    let url = NSWorkspace::sharedWorkspace()
+        .URLForApplicationWithBundleIdentifier(&NSString::from_str(bundle_id))?;
+    let name = url.URLByDeletingPathExtension()?.lastPathComponent()?;
+    Some(name.to_string())
+}
+
+/// A moment as the user's locale writes it: long date, short time.
+pub fn date_time(unix_ms: i64) -> String {
+    let date = NSDate::dateWithTimeIntervalSince1970(unix_ms as f64 / 1000.0);
+    let formatter = NSDateFormatter::new();
+    formatter.setDateStyle(NSDateFormatterStyle::LongStyle);
+    formatter.setTimeStyle(NSDateFormatterStyle::ShortStyle);
+    formatter.stringFromDate(&date).to_string()
 }

@@ -7,7 +7,11 @@ mod field;
 #[cfg(target_os = "macos")]
 mod hotkey;
 #[cfg(target_os = "macos")]
+mod images;
+#[cfg(target_os = "macos")]
 mod popup;
+#[cfg(target_os = "macos")]
+mod preview;
 #[cfg(target_os = "macos")]
 mod settings;
 #[cfg(target_os = "macos")]
