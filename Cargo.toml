@@ -1,0 +1,23 @@
+# Hepatis — clipboard history for macOS, native on Rust + GPUI.
+#
+# Crates appear only when they have work to do; no layer is added "because
+# it may be useful later".
+[workspace]
+resolver = "3"
+members = ["crates/hepatis-core"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98.1"
+license = "MIT"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.release]
+lto = "thin"
+strip = "symbols"

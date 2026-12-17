@@ -1,0 +1,24 @@
+# One job: the same gate a commit passes locally. hepatis-core has no
+# platform API, so Linux can run all of it; the macOS crates are checked
+# on a Mac before a push.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  linux:
+    name: linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - run: python3 scripts/check.py
