@@ -11,6 +11,7 @@
 pub mod app;
 pub mod capture;
 pub mod color;
+pub mod edit;
 pub mod footer;
 pub mod history;
 pub mod item;

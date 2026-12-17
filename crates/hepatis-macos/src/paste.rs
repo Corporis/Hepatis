@@ -26,6 +26,32 @@ unsafe extern "C" {
     fn CFRelease(cf: *const c_void);
 }
 
+#[link(name = "Carbon", kind = "framework")]
+unsafe extern "C" {
+    fn TISCopyCurrentKeyboardLayoutInputSource() -> *mut c_void;
+    fn TISGetInputSourceProperty(source: *mut c_void, key: *const c_void) -> *mut c_void;
+    static kTISPropertyUnicodeKeyLayoutData: *const c_void;
+    static kTISPropertyLocalizedName: *const c_void;
+    fn LMGetKbdType() -> u8;
+    fn UCKeyTranslate(
+        layout: *const c_void,
+        key: u16,
+        action: u16,
+        modifiers: u32,
+        keyboard: u32,
+        options: u32,
+        dead_keys: *mut u32,
+        max: usize,
+        length: *mut usize,
+        chars: *mut u16,
+    ) -> i32;
+}
+
+#[link(name = "CoreFoundation", kind = "framework")]
+unsafe extern "C" {
+    fn CFDataGetBytePtr(data: *const c_void) -> *const u8;
+}
+
 #[link(name = "ApplicationServices", kind = "framework")]
 unsafe extern "C" {
     fn AXIsProcessTrusted() -> bool;
@@ -41,6 +67,57 @@ const SUPPRESSION_INTERVAL: u32 = 0;
 const COMMAND: u64 = 0x0010_0000 | 0x0000_0008;
 /// V on an ANSI keyboard.
 const KEY_V: u16 = 9;
+/// kUCKeyActionDisplay, kUCKeyTranslateNoDeadKeysBit.
+const DISPLAY: u16 = 3;
+const NO_DEAD_KEYS: u32 = 1;
+
+/// The key that types "v" on the keyboard layout in use, as Maccy finds
+/// it: on Dvorak it is not the ANSI V. Layouts whose name ends in "⌘"
+/// switch to QWERTY while ⌘ is held, so there it is the ANSI V again.
+pub fn v_key() -> u16 {
+    // SAFETY: Text Input Sources calls as their headers declare. The input
+    // source is a +1 reference, released at the end; the properties belong
+    // to it. The layout data is a CFData holding a UCKeyboardLayout, read
+    // only while the source is alive. Every pointer is checked for null.
+    unsafe {
+        let source = TISCopyCurrentKeyboardLayoutInputSource();
+        if source.is_null() {
+            return KEY_V;
+        }
+        let name = TISGetInputSourceProperty(source, kTISPropertyLocalizedName);
+        let switches =
+            name.cast::<NSString>().as_ref().is_some_and(|name| name.to_string().ends_with('⌘'));
+        let data = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData);
+        let mut found = None;
+        if !switches && !data.is_null() {
+            let layout = CFDataGetBytePtr(data).cast::<c_void>();
+            let keyboard = LMGetKbdType() as u32;
+            for key in 0..128u16 {
+                let mut dead = 0u32;
+                let mut chars = [0u16; 4];
+                let mut length = 0usize;
+                let status = UCKeyTranslate(
+                    layout,
+                    key,
+                    DISPLAY,
+                    0,
+                    keyboard,
+                    NO_DEAD_KEYS,
+                    &mut dead,
+                    chars.len(),
+                    &mut length,
+                    chars.as_mut_ptr(),
+                );
+                if status == 0 && length == 1 && chars[0] == u16::from(b'v') {
+                    found = Some(key);
+                    break;
+                }
+            }
+        }
+        CFRelease(source);
+        found.unwrap_or(KEY_V)
+    }
+}
 
 pub fn is_trusted() -> bool {
     // SAFETY: no arguments; reads the TCC state.
@@ -75,8 +152,9 @@ pub fn press() {
                 SUPPRESSION_INTERVAL,
             );
         }
+        let v = v_key();
         for down in [true, false] {
-            let event = CGEventCreateKeyboardEvent(source, KEY_V, down);
+            let event = CGEventCreateKeyboardEvent(source, v, down);
             if !event.is_null() {
                 CGEventSetFlags(event, COMMAND);
                 CGEventPost(SESSION_EVENT_TAP, event);

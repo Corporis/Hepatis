@@ -9,6 +9,8 @@ pub struct Theme {
     pub separator: Rgba,
     pub field: Rgba,
     pub accent: Hsla,
+    /// Behind selected text: the accent, light.
+    pub selection: Hsla,
     pub on_accent: Rgba,
     /// An ordinary window's background, and its buttons and their edges.
     pub window: Rgba,
@@ -30,6 +32,7 @@ impl Theme {
                 separator: rgba(0xffffff1a),
                 field: rgba(0xffffff1a),
                 accent,
+                selection: accent.opacity(0.35),
                 on_accent: rgba(0xffffffff),
                 window: rgba(0x2a2a2aff),
                 control: rgba(0xffffff26),
@@ -43,6 +46,7 @@ impl Theme {
                 separator: rgba(0x0000001a),
                 field: rgba(0x0000000f),
                 accent,
+                selection: accent.opacity(0.35),
                 on_accent: rgba(0xffffffff),
                 window: rgba(0xecececff),
                 control: rgba(0xffffffff),

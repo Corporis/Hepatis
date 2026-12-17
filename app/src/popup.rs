@@ -2,27 +2,32 @@
 //! the history, and the footer.
 
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::ffi::c_void;
 use std::ops::Range;
 use std::ptr::NonNull;
+use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui::{
-    AssetSource, Bounds, ClickEvent, Context, Div, ElementInputHandler, EntityInputHandler,
-    FocusHandle, FontStyle, FontWeight, HighlightStyle, InteractiveElement, IntoElement,
-    KeyDownEvent, ModifiersChangedEvent, ParentElement, Pixels, Render, ScrollHandle, SharedString,
-    Stateful, StatefulInteractiveElement, Styled, StyledText, Subscription, UTF16Selection,
-    UnderlineStyle, Window, canvas, div, img, prelude::FluentBuilder, px, svg,
+    AssetSource, Bounds, ClickEvent, ClipboardItem, Context, Div, ElementInputHandler,
+    EntityInputHandler, FocusHandle, FontStyle, FontWeight, HighlightStyle, InteractiveElement,
+    IntoElement, KeyDownEvent, ModifiersChangedEvent, ParentElement, Pixels, Render, ScrollHandle,
+    SharedString, Stateful, StatefulInteractiveElement, Styled, StyledText, Subscription,
+    UTF16Selection, UnderlineStyle, Window, canvas, div, img, prelude::FluentBuilder, px, svg,
 };
 use hepatis_core::color;
+use hepatis_core::edit::{Edited, LineEdit};
 use hepatis_core::footer::Entry;
-use hepatis_core::keys::{Key, Mods, row_shortcuts, visible_shortcut};
+use hepatis_core::keys::{row_shortcuts, visible_shortcut};
 use hepatis_core::layout::Rect;
 use hepatis_core::layout::{self, Chrome, Metrics};
 use hepatis_core::settings::{HighlightMatch, PinTo, Settings};
 use hepatis_core::{Effect, Target};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
+use crate::field::{self, byte_of, utf16_len};
 use crate::hotkey::{key_of, mods_of};
 use crate::images::{self, Picture};
 use crate::preview::{self, TextCache};
@@ -90,6 +95,15 @@ pub struct Popup {
     focus: FocusHandle,
     /// What the input method is still composing; not yet part of the search.
     marked: String,
+    /// The search field's text, caret and selection. The search itself
+    /// runs 0.2 s after the last edit, as in Maccy; until then `typed`.
+    edit: LineEdit,
+    typed: bool,
+    typing: u64,
+    /// Where the field's text starts, to put the caret where it is clicked.
+    text_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// A drag in the field extends the selection.
+    selecting: bool,
     scroll: ScrollHandle,
     /// Where the search field is, for the input method's candidates.
     field: Option<Bounds<Pixels>>,
@@ -121,6 +135,11 @@ impl Popup {
         Self {
             focus: cx.focus_handle(),
             marked: String::new(),
+            edit: LineEdit::new(cx.global::<Shell>().app.history.query()),
+            typed: false,
+            typing: 0,
+            text_bounds: Rc::new(Cell::new(None)),
+            selecting: false,
             scroll: ScrollHandle::new(),
             field: None,
             was_active: false,
@@ -157,6 +176,43 @@ impl Popup {
         let effects = cx.global_mut::<Shell>().app.set_query(query);
         self.fit(window, cx);
         Self::later(effects, cx);
+    }
+
+    /// The core may change the query itself (⌃U, ⌃W, a clear); the field
+    /// follows, unless it holds an edit the search has not seen yet.
+    fn sync(&mut self, cx: &Context<Self>) {
+        let query = Self::query(cx);
+        if !self.typed && self.edit.text() != query {
+            self.edit.set_text(&query);
+        }
+    }
+
+    /// The field's text changed: the search follows 0.2 s after the last
+    /// change.
+    fn typed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.typed = true;
+        self.typing += 1;
+        let typing = self.typing;
+        let delay = Duration::from_secs_f64(layout::SEARCH_THROTTLE_SECONDS);
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(delay).await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                if this.typing == typing {
+                    this.flush(window, cx);
+                }
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Runs the search for what is typed now, without waiting.
+    fn flush(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.typed {
+            self.typed = false;
+            let query = self.edit.text().to_string();
+            self.set_query(&query, window, cx);
+        }
     }
 
     /// Makes the window as tall as its list, up to the size the user chose,
@@ -224,30 +280,43 @@ impl Popup {
         }
         let Some(key) = key_of(&event.keystroke) else { return };
         let mods = mods_of(event.keystroke.modifiers);
-        match cx.global_mut::<Shell>().app.key_down(key, mods) {
-            Some(effects) => {
-                cx.stop_propagation();
-                self.fit(window, cx);
-                Self::later(effects, cx);
-            }
-            // Not the popup's: editing keys of the search field. Text
-            // itself arrives through the input handler below.
-            None if key == Key::Delete && mods.is_empty() => {
-                cx.stop_propagation();
-                let mut query = Self::query(cx);
-                query.pop();
-                self.set_query(&query, window, cx);
-            }
-            None if key == Key::Char('v') && mods == Mods::COMMAND => {
-                cx.stop_propagation();
-                if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-                    let line = text.lines().next().unwrap_or_default();
-                    let query = Self::query(cx) + line;
-                    self.set_query(&query, window, cx);
+        // The popup's keys act on what was typed, even within the 0.2 s.
+        self.flush(window, cx);
+        self.sync(cx);
+        if let Some(effects) = cx.global_mut::<Shell>().app.key_down(key, mods) {
+            cx.stop_propagation();
+            self.fit(window, cx);
+            Self::later(effects, cx);
+            return;
+        }
+        // Not the popup's: perhaps the search field's. Text itself arrives
+        // through the input handler below.
+        match self.edit.key(key, mods) {
+            Edited::No => return,
+            Edited::Moved => cx.notify(),
+            Edited::Changed => self.typed(window, cx),
+            Edited::Copy(text) => {
+                cx.write_to_clipboard(ClipboardItem::new_string(text));
+                if self.edit.text() != Self::query(cx) {
+                    self.typed(window, cx);
                 }
             }
-            None => {}
+            Edited::Paste => {
+                if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                    self.edit.insert(text.lines().next().unwrap_or_default());
+                    self.typed(window, cx);
+                }
+            }
         }
+        cx.stop_propagation();
+    }
+
+    /// A click in the search field puts the caret under the pointer; with
+    /// ⇧, or dragged, it selects.
+    fn caret_at(&mut self, x: Pixels, extend: bool, window: &mut Window) {
+        let Some(bounds) = self.text_bounds.get() else { return };
+        let at = field::index_at(&self.edit, x, bounds, FONT_SIZE, window);
+        self.edit.place(at, extend);
     }
 
     fn row(&self, target: Target, selected: bool, theme: &Theme, shell: &Shell) -> Stateful<Div> {
@@ -320,6 +389,7 @@ fn separator(theme: &Theme) -> Div {
 
 impl Render for Popup {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync(cx);
         let shell = cx.global::<Shell>();
         let (app, metrics) = (&shell.app, shell.metrics);
         let settings = &app.settings;
@@ -390,7 +460,6 @@ impl Render for Popup {
             .into_iter()
             .map(|entry| (entry, selection == Some(Target::Footer(entry))))
             .collect();
-        let query = app.history.query().to_string();
         let (show_title, show_search) = (settings.show_title, app.search_visible());
         let rows: Vec<Stateful<Div>> = {
             let between = !first.is_empty() && !second.is_empty();
@@ -513,16 +582,39 @@ impl Render for Popup {
                     .flex_none()
                     .text_color(theme.secondary),
             )
-            .child(if query.is_empty() && self.marked.is_empty() {
-                div().flex_1().truncate().text_color(theme.secondary).child(PLACEHOLDER)
-            } else {
+            .child(if self.edit.text().is_empty() && self.marked.is_empty() {
                 div()
                     .flex_1()
                     .flex()
+                    .items_center()
                     .truncate()
-                    .child(query)
-                    .child(div().underline().child(self.marked.clone()))
-            });
+                    .child(div().w(px(1.0)).h(px(FONT_SIZE + 2.0)).flex_none().bg(theme.text))
+                    .child(div().text_color(theme.secondary).child(PLACEHOLDER))
+            } else {
+                let caret = Some(gpui::Hsla::from(theme.text));
+                let at = self.text_bounds.clone();
+                field::line(&self.edit, &self.marked, caret, theme.selection, FONT_SIZE, at)
+            })
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|this, event: &gpui::MouseDownEvent, window, cx| {
+                    this.flush(window, cx);
+                    this.sync(cx);
+                    this.caret_at(event.position.x, event.modifiers.shift, window);
+                    this.selecting = true;
+                    cx.notify();
+                }),
+            )
+            .on_mouse_move(cx.listener(|this, event: &gpui::MouseMoveEvent, window, cx| {
+                if this.selecting && event.pressed_button == Some(gpui::MouseButton::Left) {
+                    this.caret_at(event.position.x, true, window);
+                    cx.notify();
+                }
+            }))
+            .on_mouse_up(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _: &gpui::MouseUpEvent, _, _| this.selecting = false),
+            );
         let header = div()
             .w_full()
             .flex()
@@ -635,16 +727,14 @@ impl Render for Popup {
     }
 }
 
-/// The search field's text is the query plus what is being composed; the
-/// caret is always at its end.
+/// The search field's text as the input method sees it: what is typed,
+/// with what is being composed standing in for the selection.
 impl Popup {
-    fn text(&self, cx: &Context<Self>) -> String {
-        Self::query(cx) + &self.marked
+    fn text(&self) -> String {
+        let range = self.edit.selection();
+        let text = self.edit.text();
+        format!("{}{}{}", &text[..range.start], self.marked, &text[range.end..])
     }
-}
-
-fn utf16_len(text: &str) -> usize {
-    text.encode_utf16().count()
 }
 
 impl EntityInputHandler for Popup {
@@ -653,9 +743,9 @@ impl EntityInputHandler for Popup {
         range_utf16: Range<usize>,
         actual_range: &mut Option<Range<usize>>,
         _window: &mut Window,
-        cx: &mut Context<Self>,
+        _cx: &mut Context<Self>,
     ) -> Option<String> {
-        let units: Vec<u16> = self.text(cx).encode_utf16().collect();
+        let units: Vec<u16> = self.text().encode_utf16().collect();
         let end = range_utf16.end.min(units.len());
         let start = range_utf16.start.min(end);
         actual_range.replace(start..end);
@@ -666,49 +756,78 @@ impl EntityInputHandler for Popup {
         &mut self,
         _ignore_disabled_input: bool,
         _window: &mut Window,
-        cx: &mut Context<Self>,
+        _cx: &mut Context<Self>,
     ) -> Option<UTF16Selection> {
-        let end = utf16_len(&self.text(cx));
-        Some(UTF16Selection { range: end..end, reversed: false })
+        let text = self.edit.text();
+        let range = self.edit.selection();
+        let start = utf16_len(&text[..range.start]);
+        if !self.marked.is_empty() {
+            let end = start + utf16_len(&self.marked);
+            return Some(UTF16Selection { range: end..end, reversed: false });
+        }
+        let end = start + utf16_len(&text[range]);
+        Some(UTF16Selection { range: start..end, reversed: self.edit.reversed() })
     }
 
     fn marked_text_range(
         &self,
         _window: &mut Window,
-        cx: &mut Context<Self>,
+        _cx: &mut Context<Self>,
     ) -> Option<Range<usize>> {
-        let start = utf16_len(&Self::query(cx));
+        let text = self.edit.text();
+        let start = utf16_len(&text[..self.edit.selection().start]);
         (!self.marked.is_empty()).then(|| start..start + utf16_len(&self.marked))
     }
 
     fn unmark_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let query = self.text(cx);
-        self.marked.clear();
-        self.set_query(&query, window, cx);
+        let marked = std::mem::take(&mut self.marked);
+        if !marked.is_empty() {
+            self.edit.insert(&marked);
+            self.typed(window, cx);
+        }
     }
 
     fn replace_text_in_range(
         &mut self,
-        _range_utf16: Option<Range<usize>>,
+        range_utf16: Option<Range<usize>>,
         text: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // Typed text and the input method's result both go at the end.
+        // The input method's result replaces what it composed; a range it
+        // names otherwise replaces that part of the text.
+        if self.marked.is_empty()
+            && let Some(range) = range_utf16
+        {
+            let whole = self.edit.text();
+            let range = byte_of(whole, range.start)..byte_of(whole, range.end);
+            self.edit.select(range, false);
+        }
         self.marked.clear();
-        let line: String = text.chars().filter(|c| !c.is_control()).collect();
-        let query = Self::query(cx) + &line;
-        self.set_query(&query, window, cx);
+        self.edit.insert(text);
+        self.typed(window, cx);
     }
 
     fn replace_and_mark_text_in_range(
         &mut self,
-        _range_utf16: Option<Range<usize>>,
+        range_utf16: Option<Range<usize>>,
         new_text: &str,
         _new_selected_range_utf16: Option<Range<usize>>,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.marked.is_empty() {
+            if let Some(range) = range_utf16 {
+                let whole = self.edit.text();
+                let range = byte_of(whole, range.start)..byte_of(whole, range.end);
+                self.edit.select(range, false);
+            }
+            // Composing starts by taking the selection's place.
+            if !self.edit.selection().is_empty() {
+                self.edit.insert("");
+                self.typed(window, cx);
+            }
+        }
         self.marked = new_text.to_string();
         cx.notify();
     }
@@ -728,8 +847,9 @@ impl EntityInputHandler for Popup {
         &mut self,
         _point: gpui::Point<Pixels>,
         _window: &mut Window,
-        cx: &mut Context<Self>,
+        _cx: &mut Context<Self>,
     ) -> Option<usize> {
-        Some(utf16_len(&self.text(cx)))
+        let text = self.edit.text();
+        Some(utf16_len(&text[..self.edit.caret()]))
     }
 }

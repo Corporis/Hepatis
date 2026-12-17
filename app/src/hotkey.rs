@@ -23,6 +23,9 @@ pub fn mods_of(m: gpui::Modifiers) -> Mods {
 pub fn key_of(keystroke: &gpui::Keystroke) -> Option<Key> {
     Some(match keystroke.key.as_str() {
         "backspace" => Key::Delete,
+        "delete" => Key::ForwardDelete,
+        "home" => Key::Home,
+        "end" => Key::End,
         "enter" => Key::Return,
         "escape" => Key::Escape,
         "space" => Key::Space,
@@ -99,6 +102,9 @@ pub fn global(shortcut: Shortcut) -> Option<HotKey> {
         Key::Space => Code::Space,
         Key::Tab => Code::Tab,
         Key::Delete => Code::Backspace,
+        Key::ForwardDelete => Code::Delete,
+        Key::Home => Code::Home,
+        Key::End => Code::End,
         Key::Up => Code::ArrowUp,
         Key::Down => Code::ArrowDown,
         Key::Left => Code::ArrowLeft,

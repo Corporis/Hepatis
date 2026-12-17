@@ -108,7 +108,7 @@ id = "HEP-SEARCH-001"
 title = "Search as you type: exact, fuzzy, regexp or mixed, with the match highlighted"
 status = "partial"
 evidence = "hepatis-core search::tests, history::tests"
-note = "No 0.2 s throttle; the field has a caret at its end only."
+note = "Built on a Mac in CI; not yet seen running. The field edits as an NSTextField does (hepatis-core edit::tests); the search runs 0.2 s after the last edit."
 
 [[feature]]
 id = "HEP-SEARCH-002"
@@ -185,7 +185,7 @@ id = "HEP-SEL-004"
 title = "Pasting presses cmd-V in the app in front, after asking for Accessibility"
 status = "partial"
 evidence = "hepatis-macos paste.rs"
-note = "Built on a Mac in CI; not yet seen running."
+note = "Built on a Mac in CI; not yet seen running. The paste key is the one that types V on the layout in use, ANSI V on layouts that switch to QWERTY with ⌘."
 
 [[feature]]
 id = "HEP-PIN-001"

@@ -97,6 +97,10 @@ pub enum Key {
     Char(char),
     /// ⌫
     Delete,
+    /// ⌦
+    ForwardDelete,
+    Home,
+    End,
     Return,
     KeypadEnter,
     Escape,
@@ -119,6 +123,9 @@ impl Key {
         match self {
             Key::Char(c) => c.to_uppercase().collect(),
             Key::Delete => "⌫".into(),
+            Key::ForwardDelete => "⌦".into(),
+            Key::Home => "↖".into(),
+            Key::End => "↘".into(),
             Key::Return => "↩".into(),
             Key::KeypadEnter => "⌅".into(),
             Key::Escape => "⎋".into(),
