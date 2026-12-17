@@ -12,6 +12,7 @@ use gpui::{
     ActivationPolicy, App, AppContext, Bounds, Global, TitlebarOptions, WindowBackgroundAppearance,
     WindowBounds, WindowHandle, WindowKind, WindowOptions, point, px, size,
 };
+use hepatis_core::app::EditorContent;
 use hepatis_core::capture::{self, Decision};
 use hepatis_core::footer::{CLEAR_CONFIRMATION, Entry};
 use hepatis_core::item::Reading;
@@ -19,11 +20,11 @@ use hepatis_core::layout::{self, Metrics, Size, Surroundings};
 use hepatis_core::pasteboard as pb;
 use hepatis_core::settings::PopupPosition;
 use hepatis_core::{Effect, History, Settings, Store};
-use hepatis_macos::{alert, desktop, paste, pasteboard, status, system, text, vision};
+use hepatis_macos::{alert, desktop, editor, paste, pasteboard, status, system, text, vision};
 use tray_icon::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
 use crate::hotkey;
-use crate::images::{Icons, Images};
+use crate::images::{Icons, Images, Symbols};
 use crate::popup::{self, Popup};
 use crate::settings::SettingsView;
 
@@ -50,6 +51,7 @@ pub struct Shell {
     settings: Option<WindowHandle<SettingsView>>,
     pub images: Images,
     pub icons: Icons,
+    pub symbols: Symbols,
 }
 impl Global for Shell {}
 
@@ -123,6 +125,7 @@ pub fn run() {
             settings: None,
             images: Images::default(),
             icons: Icons::default(),
+            symbols: Symbols::default(),
         });
         update_tray(cx);
 
@@ -389,6 +392,7 @@ pub fn perform(effects: Vec<Effect>, cx: &mut App) {
             Effect::Paste => press_paste(cx),
             Effect::ClearPasteboard => pasteboard::clear(),
             Effect::Confirm(entry) => confirm(entry, cx),
+            Effect::Edit(id) => edit(id, cx),
             Effect::OpenPreferences => {
                 close(cx);
                 open_settings(cx);
@@ -475,6 +479,64 @@ fn confirm(entry: Entry, cx: &mut App) {
     .detach();
 }
 
+/// The item editor, a sheet on the popup; Done keeps what changed.
+fn edit(id: i64, cx: &mut App) {
+    let Some(popup) = shell(cx).popup else { return };
+    let Some(view) = popup.read(cx).ok().and_then(|popup| popup.ns_view()) else { return };
+    let Some(spec) = shell(cx).app.editor().filter(|editor| editor.id == id) else { return };
+    shell(cx).confirming = true;
+    let (answer, answered) = async_channel::bounded(1);
+    cx.spawn(async move |cx| {
+        let pin = spec.pin.as_ref().map(|(pin, keys)| (pin.as_str(), keys.as_slice()));
+        let content = match &spec.content {
+            EditorContent::Text { text, rich, too_long } => editor::Content::Text {
+                text,
+                editable: !too_long,
+                warning: if *too_long {
+                    Some("Text contains paragraphs that are too long to edit.")
+                } else if *rich {
+                    Some("Editing will discard all formatting.")
+                } else {
+                    None
+                },
+            },
+            EditorContent::NotText => {
+                editor::Content::NotText("Non-editable content (image or file)")
+            }
+        };
+        let texts = editor::Spec {
+            heading: "Edit item",
+            title_label: "Title",
+            title: &spec.title,
+            title_editable: spec.title_editable,
+            key_label: "Key",
+            pin,
+            content_label: "Content",
+            content,
+            done: "Done",
+            cancel: "Cancel",
+        };
+        editor::open(view, &texts, move |done| {
+            let _ = answer.try_send(done);
+        });
+        let done = answered.recv().await.ok().flatten();
+        cx.update(|cx| {
+            shell(cx).confirming = false;
+            if let Some(done) = done {
+                let effects = shell(cx).app.edited(
+                    id,
+                    Some(&done.title),
+                    done.pin.as_deref(),
+                    done.text.as_deref(),
+                );
+                perform(effects, cx);
+                refresh(cx);
+            }
+        });
+    })
+    .detach();
+}
+
 fn open(position: PopupPosition, cx: &mut App) {
     if shell(cx).popup.is_some() {
         return;
@@ -514,7 +576,7 @@ fn open(position: PopupPosition, cx: &mut App) {
         // the app in front stays in front and gets the paste.
         kind: WindowKind::PopUp,
         is_movable: true,
-        is_resizable: false,
+        is_resizable: true,
         is_minimizable: false,
         window_background: WindowBackgroundAppearance::Blurred,
         ..Default::default()

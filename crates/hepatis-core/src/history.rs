@@ -385,6 +385,19 @@ impl History {
         Ok(())
     }
 
+    /// Replaces an item's contents with plain text, as the item editor
+    /// does: every other kind goes, formatting included.
+    pub fn set_text(&mut self, id: i64, text: &str, settings: &Settings) -> Result<()> {
+        let Some(item) = self.get_mut(id) else { return Ok(()) };
+        let mut item = item.clone();
+        self.store.replace_contents(&mut item, &[Data::new(pb::STRING, text)])?;
+        if let Some(slot) = self.get_mut(id) {
+            *slot = item;
+        }
+        self.refresh_search(settings);
+        Ok(())
+    }
+
     /// Sorts again after the order setting changed.
     pub fn resort(&mut self, settings: &Settings) {
         sort(&mut self.unpinned, settings.sort_by);

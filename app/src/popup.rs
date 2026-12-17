@@ -8,16 +8,15 @@ use std::ops::Range;
 use std::ptr::NonNull;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{
-    AssetSource, Bounds, ClickEvent, ClipboardItem, Context, Div, ElementInputHandler,
+    AppContext, AssetSource, Bounds, ClickEvent, ClipboardItem, Context, Div, ElementInputHandler,
     EntityInputHandler, FocusHandle, FontStyle, FontWeight, HighlightStyle, InteractiveElement,
     IntoElement, KeyDownEvent, ModifiersChangedEvent, ParentElement, Pixels, Render, ScrollHandle,
     SharedString, Stateful, StatefulInteractiveElement, Styled, StyledText, Subscription,
     UTF16Selection, UnderlineStyle, Window, canvas, div, img, prelude::FluentBuilder, px, svg,
 };
-use hepatis_core::color;
 use hepatis_core::edit::{Edited, LineEdit};
 use hepatis_core::footer::Entry;
 use hepatis_core::keys::{row_shortcuts, visible_shortcut};
@@ -37,6 +36,8 @@ use crate::theme::Theme;
 const TITLE: &str = "Hepatis";
 const PLACEHOLDER: &str = "type to search…";
 const FONT_SIZE: f32 = 13.0;
+/// How long a frame set by the popup takes to settle (it animates 0.2 s).
+const FITTING: Duration = Duration::from_millis(400);
 const SEARCH_ICON: &str = "search.svg";
 const SEPARATOR_HEIGHT: f64 = 1.0 + 2.0 * layout::SEPARATOR_PADDING;
 
@@ -117,10 +118,16 @@ pub struct Popup {
     preview_left: bool,
     preview_text: TextCache,
     _activation: Subscription,
+    _bounds: Subscription,
+    /// Until then a change of the window's frame is this popup's own doing
+    /// (opening, fitting the list, the preview); after, the user's.
+    fitting_until: Instant,
+    saving: u64,
 }
 
 impl Popup {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let bounds = cx.observe_window_bounds(window, |this, window, cx| this.moved(window, cx));
         let activation = cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
                 this.was_active = true;
@@ -148,6 +155,9 @@ impl Popup {
             preview_left: false,
             preview_text: TextCache::default(),
             _activation: activation,
+            _bounds: bounds,
+            fitting_until: Instant::now() + FITTING,
+            saving: 0,
         }
     }
 
@@ -248,10 +258,50 @@ impl Popup {
         }
         // AppKit reports the resize to GPUI at once, which must not be in
         // the middle of an update: it waits for this one to end.
+        self.fitting_until = Instant::now() + FITTING;
         cx.spawn(async move |_, _| {
             hepatis_macos::window::set_frame(view, to, layout::RESIZE_SECONDS);
         })
         .detach();
+    }
+
+    /// The user moved or resized the popup: its size and place are kept,
+    /// the list's and the preview's widths apart, as Maccy keeps them.
+    fn moved(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        if Instant::now() < self.fitting_until {
+            return;
+        }
+        let Some(view) = self.view else { return };
+        let Some((frame, screen)) = hepatis_macos::window::frame(view) else { return };
+        let pointer = hepatis_macos::desktop::pointer();
+        let settings = &mut cx.global_mut::<Shell>().app.settings;
+        let open = self.preview_shown.then_some(self.preview_left);
+        let (content, preview) = layout::resized(
+            frame.width,
+            pointer.x - frame.x,
+            open,
+            settings.window_size.0,
+            settings.preview_width,
+        );
+        settings.window_size = (content, frame.height.round());
+        settings.preview_width = preview;
+        // The place kept is the list's, without a preview on its left.
+        let list_x = if open == Some(true) { frame.x + preview } else { frame.x };
+        let list = Rect::new(list_x, frame.y, content, frame.height);
+        settings.window_position = layout::remembered_position(list, content, screen);
+        // Saved once the dragging stops.
+        self.saving += 1;
+        let saving = self.saving;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(500)).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.saving == saving {
+                    Self::later(vec![Effect::SaveSettings], cx);
+                }
+            });
+        })
+        .detach();
+        cx.notify();
     }
 
     pub fn scroll_to(&mut self, id: i64, cx: &mut Context<Self>) {
@@ -355,6 +405,29 @@ impl Popup {
     }
 }
 
+/// A pin being dragged, and the picture of it under the pointer.
+#[derive(Clone)]
+struct PinDrag {
+    id: i64,
+    title: SharedString,
+}
+
+impl Render for PinDrag {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = Theme::of(window, cx.global::<Shell>().accent);
+        div()
+            .px_2()
+            .py_1()
+            .max_w(px(300.0))
+            .truncate()
+            .rounded(px(5.0))
+            .bg(theme.accent)
+            .text_color(theme.on_accent)
+            .text_size(px(FONT_SIZE))
+            .child(self.title.clone())
+    }
+}
+
 /// A row's title, with what the search matched set apart.
 fn title(text: &str, ranges: &[Range<usize>], settings: &Settings, theme: &Theme) -> StyledText {
     // Rows are one line; a title kept without symbols can still hold breaks.
@@ -443,11 +516,11 @@ impl Render for Popup {
                     .flatten(),
                 swatch: settings
                     .show_hex_color_swatch
-                    .then(|| color::hex(&row.item.title))
+                    .then(|| hepatis_core::item::hex_color(&row.item.title))
                     .flatten()
-                    .map(|[r, g, b, a]| {
+                    .map(|(r, g, b)| {
                         let c = |v: u8| v as f32 / 255.0;
-                        gpui::Rgba { r: c(r), g: c(g), b: c(b), a: c(a) }.into()
+                        gpui::Rgba { r: c(r), g: c(g), b: c(b), a: 1.0 }.into()
                     }),
             }
         };
@@ -553,10 +626,31 @@ impl Render for Popup {
         let padding = px(layout::HORIZONTAL_PADDING as f32);
         let vertical = px(layout::VERTICAL_PADDING as f32);
 
+        // Pins are reordered by dragging one onto another, not while searching.
+        let draggable: Vec<(i64, SharedString)> = {
+            let history = &cx.global::<Shell>().app.history;
+            if history.query().is_empty() {
+                let rows = history.pinned_rows();
+                rows.iter().map(|row| (row.item.id, row.item.title.clone().into())).collect()
+            } else {
+                Vec::new()
+            }
+        };
         let rows: Vec<Stateful<Div>> = rows
             .into_iter()
             .zip(item_targets)
             .map(|(row, target)| match target {
+                Some(Target::Item(id)) if draggable.iter().any(|(pin, _)| *pin == id) => {
+                    let title = draggable.iter().find(|(pin, _)| *pin == id).map(|p| p.1.clone());
+                    let drag = PinDrag { id, title: title.unwrap_or_default() };
+                    Self::listeners(row, Target::Item(id), cx)
+                        .on_drag(drag, |drag, _, _, cx| cx.new(|_| drag.clone()))
+                        .drag_over::<PinDrag>(|style, _, _, _| style.opacity(0.6))
+                        .on_drop(cx.listener(move |_, drag: &PinDrag, _, cx| {
+                            let effects = cx.global_mut::<Shell>().app.pin_dropped(drag.id, id);
+                            Self::later(effects, cx);
+                        }))
+                }
                 Some(target) => Self::listeners(row, target, cx),
                 None => row,
             })
@@ -602,6 +696,7 @@ impl Render for Popup {
                     this.sync(cx);
                     this.caret_at(event.position.x, event.modifiers.shift, window);
                     this.selecting = true;
+                    cx.stop_propagation();
                     cx.notify();
                 }),
             )
@@ -615,6 +710,8 @@ impl Render for Popup {
                 gpui::MouseButton::Left,
                 cx.listener(|this, _: &gpui::MouseUpEvent, _, _| this.selecting = false),
             );
+        let movable = cx.global::<Shell>().app.settings.popup_position
+            != hepatis_core::settings::PopupPosition::StatusItem;
         let header = div()
             .w_full()
             .flex()
@@ -625,7 +722,14 @@ impl Render for Popup {
             .when(show_title, |header| {
                 header.child(div().pl(leading).text_color(theme.secondary).child(TITLE))
             })
-            .when(show_search, |header| header.child(field));
+            .when(show_search, |header| header.child(field))
+            // The popup is moved by its background, as Maccy's, except
+            // when it hangs from the menu bar icon.
+            .when(movable, |header| {
+                header.on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
+                    window.start_window_move()
+                })
+            });
 
         // The preview, read out before the listeners need the context.
         let app = &cx.global::<Shell>().app;

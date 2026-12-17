@@ -7,6 +7,7 @@
 
 pub mod alert;
 pub mod desktop;
+pub mod editor;
 pub mod image;
 pub mod paste;
 pub mod pasteboard;

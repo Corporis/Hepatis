@@ -5,6 +5,7 @@ use crate::footer::{self, Entry};
 use crate::history::{Added, History, Row};
 use crate::item::Reading;
 use crate::keys::{Chord, ItemAction, Key, Mods};
+use crate::pasteboard as pb;
 use crate::settings::{PopupPosition, Settings};
 use crate::store::Result;
 
@@ -50,8 +51,30 @@ pub enum Effect {
         token: u64,
         delay_ms: u32,
     },
+    /// Show the item editor for this item; answer with [`App::edited`].
+    Edit(i64),
     /// The store failed.
     Failed(String),
+}
+
+/// What the item editor shows, as Maccy's: the title (not for an image),
+/// the key (for a pinned item) and the content, editable as plain text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Editor {
+    pub id: i64,
+    pub title: String,
+    pub title_editable: bool,
+    /// The item's key and the keys it may move to, when it is pinned.
+    pub pin: Option<(String, Vec<String>)>,
+    pub content: EditorContent,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EditorContent {
+    /// Text; `rich` warns that formatting goes; `too_long` cannot be edited.
+    Text { text: String, rich: bool, too_long: bool },
+    /// An image or files.
+    NotText,
 }
 
 /// How the popup shortcut is being used.
@@ -506,6 +529,108 @@ impl App {
     pub fn pin_clicked(&mut self) -> Vec<Effect> {
         let effects = self.toggle_pin();
         self.settled(effects)
+    }
+
+    /// The preview's "Copy extracted text" button, for an image whose text
+    /// was read: puts that text on the pasteboard.
+    pub fn copy_text_clicked(&self) -> Vec<Effect> {
+        self.extracted_text().map(|text| vec![Effect::WriteText(text)]).unwrap_or_default()
+    }
+
+    /// The text read in the highlighted image, if any.
+    pub fn extracted_text(&self) -> Option<String> {
+        let item = self.history.get(self.selected_item()?)?;
+        (item.has_image() && !item.title.trim().is_empty()).then(|| item.title.clone())
+    }
+
+    /// The preview's Edit button: for one item with text or an image.
+    pub fn edit_clicked(&self) -> Vec<Effect> {
+        self.editor().map(|editor| vec![Effect::Edit(editor.id)]).unwrap_or_default()
+    }
+
+    /// The editor for the highlighted item, if it can be edited.
+    pub fn editor(&self) -> Option<Editor> {
+        let item = self.history.get(self.selected_item()?)?;
+        let image = item.has_image();
+        let files = pb::FILES.iter().any(|kind| item.has(kind));
+        let plain = item.has(pb::STRING);
+        let rich = item.has(pb::RTF) || item.has(pb::HTML);
+        if !(plain || rich || image) {
+            return None;
+        }
+        let pin = item.pin.clone().map(|pin| {
+            let assigned: Vec<&str> = self
+                .history
+                .pinned_rows()
+                .iter()
+                .filter_map(|row| row.item.pin.as_deref())
+                .collect();
+            let mut keys = crate::pins::available(&self.settings, &assigned);
+            keys.push(pin.clone());
+            keys.sort_by(|a, b| {
+                let letter = |s: &String| s.chars().next().is_some_and(char::is_alphabetic);
+                letter(b).cmp(&letter(a)).then_with(|| a.cmp(b))
+            });
+            (pin, keys)
+        });
+        let content = if (plain || rich) && !image && !files {
+            let text = self.history.preview_text(item.id).unwrap_or_default();
+            let too_long = text.chars().count() > crate::preview::MAX_TEXT_CHARS;
+            EditorContent::Text { text, rich, too_long }
+        } else {
+            EditorContent::NotText
+        };
+        Some(Editor {
+            id: item.id,
+            title: item.title.clone(),
+            title_editable: !image,
+            pin,
+            content,
+        })
+    }
+
+    /// The editor's Done: the changes given are kept.
+    pub fn edited(
+        &mut self,
+        id: i64,
+        title: Option<&str>,
+        pin: Option<&str>,
+        text: Option<&str>,
+    ) -> Vec<Effect> {
+        let Some(item) = self.history.get(id) else { return Vec::new() };
+        let (image, old_title, old_pin) = (item.has_image(), item.title.clone(), item.pin.clone());
+        let mut effects = Vec::new();
+        let mut done = || -> Result<()> {
+            if let Some(title) = title.filter(|t| !image && *t != old_title) {
+                self.history.set_title(id, title, &self.settings)?;
+            }
+            if let Some(pin) = pin.filter(|p| old_pin.as_deref().is_some_and(|old| old != *p)) {
+                self.history.set_pin(id, pin, &mut self.settings)?;
+                effects.push(Effect::SaveSettings);
+            }
+            if let Some(text) = text {
+                self.history.set_text(id, text, &self.settings)?;
+            }
+            Ok(())
+        };
+        if let Err(error) = done() {
+            return vec![Effect::Failed(error.to_string())];
+        }
+        effects
+    }
+
+    /// A pin dropped on another: it takes that pin's place, the others
+    /// moving up or down by one, as in a list being reordered.
+    pub fn pin_dropped(&mut self, id: i64, on: i64) -> Vec<Effect> {
+        let rows = self.history.pinned_rows();
+        let at = |id: i64| rows.iter().position(|row| row.item.id == id);
+        let (Some(from), Some(to)) = (at(id), at(on)) else { return Vec::new() };
+        if from == to || !self.history.query().is_empty() {
+            return Vec::new();
+        }
+        let to = if from < to { to + 1 } else { to };
+        self.history.move_pin(&[from], to, &mut self.settings);
+        vec![Effect::SaveSettings]
     }
 
     /// The preview's Delete button.
@@ -1200,5 +1325,72 @@ mod tests {
         let mut app = app(&["a"]);
         assert_eq!(app.key_down(Key::Char('z'), Mods::NONE), None);
         assert_eq!(app.key_down(Key::Char('v'), CMD), None);
+    }
+
+    #[test]
+    fn the_editor_changes_title_key_and_text() {
+        let mut app = app(&["one", "two"]);
+        let two = app.selected_item().unwrap();
+        app.pin_clicked();
+        let editor = app.editor().unwrap();
+        assert_eq!(editor.title, "two");
+        assert!(editor.title_editable);
+        let (pin, keys) = editor.pin.clone().unwrap();
+        assert_eq!(pin, "b");
+        assert!(keys.contains(&"b".to_string()) && keys.contains(&"c".to_string()));
+        assert!(
+            matches!(&editor.content, EditorContent::Text { text, rich: false, too_long: false } if text == "two")
+        );
+
+        let effects = app.edited(two, Some("deux"), Some("c"), Some("zwei"));
+        assert_eq!(effects, [Effect::SaveSettings]);
+        let item = app.history.get(two).unwrap();
+        assert_eq!((item.title.as_str(), item.pin.as_deref()), ("deux", Some("c")));
+        assert_eq!(app.history.preview_text(two).unwrap(), "zwei");
+        assert_eq!(app.settings.pin_order, ["c"]);
+    }
+
+    #[test]
+    fn an_unpinned_item_has_no_key_to_edit_and_nothing_changes_unasked() {
+        let mut app = app(&["one"]);
+        let id = app.selected_item().unwrap();
+        assert_eq!(app.editor().unwrap().pin, None);
+        assert_eq!(app.edit_clicked(), [Effect::Edit(id)]);
+        assert!(app.edited(id, Some("one"), Some("x"), None).is_empty());
+        assert_eq!(app.history.get(id).unwrap().pin, None);
+    }
+
+    #[test]
+    fn a_dragged_pin_moves() {
+        let mut app = app(&["a", "b", "c"]);
+        let ids: Vec<i64> = app.history.unpinned_rows().iter().map(|r| r.item.id).collect();
+        for id in &ids {
+            app.mouse_moved();
+            app.hovered(Target::Item(*id));
+            app.pin_clicked();
+        }
+        let order = |app: &App| -> Vec<String> {
+            app.history.pinned_rows().iter().map(|r| r.item.title.clone()).collect()
+        };
+        let before = order(&app);
+        let pins: Vec<i64> = app.history.pinned_rows().iter().map(|r| r.item.id).collect();
+        assert_eq!(app.pin_dropped(pins[2], pins[0]), [Effect::SaveSettings]);
+        assert_eq!(order(&app), [before[2].clone(), before[0].clone(), before[1].clone()]);
+        app.pin_dropped(pins[2], pins[1]);
+        assert_eq!(order(&app), before);
+        assert!(app.pin_dropped(pins[0], pins[0]).is_empty());
+        assert_eq!(ids.len(), 3);
+    }
+
+    #[test]
+    fn the_text_of_an_image_can_be_copied() {
+        let mut app = app(&["text"]);
+        assert!(app.copy_text_clicked().is_empty());
+        let data = [Data::new(pb::PNG, [1u8, 2, 3].as_slice())];
+        let added = app.copied(&Reading::plain(&data), None, 9, 9).unwrap();
+        app.history.set_title(added.id, "hello", &app.settings).unwrap();
+        app.mouse_moved();
+        app.hovered(Target::Item(added.id));
+        assert_eq!(app.copy_text_clicked(), [Effect::WriteText("hello".into())]);
     }
 }

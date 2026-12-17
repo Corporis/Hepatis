@@ -3,6 +3,7 @@
 use gpui::{Hsla, Rgba, Window, WindowAppearance, rgba};
 
 pub struct Theme {
+    pub dark: bool,
     pub background: Rgba,
     pub text: Rgba,
     pub secondary: Rgba,
@@ -26,6 +27,7 @@ impl Theme {
             matches!(window.appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark);
         if dark {
             Self {
+                dark: true,
                 background: rgba(0x1e1e1e99),
                 text: rgba(0xffffffd9),
                 secondary: rgba(0xffffff8c),
@@ -40,6 +42,7 @@ impl Theme {
             }
         } else {
             Self {
+                dark: false,
                 background: rgba(0xf6f6f699),
                 text: rgba(0x000000d9),
                 secondary: rgba(0x0000008c),

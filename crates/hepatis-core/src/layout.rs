@@ -187,6 +187,32 @@ fn constrained(origin: Point, size: Size, screen: Option<Rect>) -> Point {
     }
 }
 
+/// Neither the list nor the preview is made narrower than this.
+pub const MINIMUM_CONTENT_WIDTH: f64 = 200.0;
+pub const MINIMUM_PREVIEW_WIDTH: f64 = 200.0;
+
+/// The widths of the list and of the preview after the user resized the
+/// popup to `width`: with the preview open, the part whose half the
+/// pointer is on takes the change, as in Maccy. `preview_left` is None
+/// when the preview is closed.
+pub fn resized(
+    width: f64,
+    pointer_x: f64,
+    preview_left: Option<bool>,
+    content: f64,
+    preview: f64,
+) -> (f64, f64) {
+    let Some(left) = preview_left else {
+        return (width.max(MINIMUM_CONTENT_WIDTH).round(), preview);
+    };
+    let on_preview = if left { pointer_x <= width / 2.0 } else { pointer_x > width / 2.0 };
+    if on_preview {
+        (content, (width - content).max(MINIMUM_PREVIEW_WIDTH).round())
+    } else {
+        ((width - preview).max(MINIMUM_CONTENT_WIDTH).round(), preview)
+    }
+}
+
 /// The position to remember after the popup was dragged or resized: its top
 /// middle as fractions of the screen. `content_width` leaves the preview out.
 pub fn remembered_position(frame: Rect, content_width: f64, screen: Rect) -> (f64, f64) {
@@ -280,5 +306,18 @@ mod tests {
         assert_eq!(popup_height(220.0, chrome, metrics, &settings, false), 358.0);
         assert_eq!(popup_height(5000.0, chrome, metrics, &settings, false), 800.0);
         assert_eq!(Metrics::for_macos(26).item_height, 24.0);
+    }
+
+    #[test]
+    fn a_resize_widens_the_side_being_dragged() {
+        // Closed: the list takes it all, never under 200.
+        assert_eq!(resized(500.0, 490.0, None, 450.0, 400.0), (500.0, 400.0));
+        assert_eq!(resized(120.0, 110.0, None, 450.0, 400.0), (200.0, 400.0));
+        // Open on the right: the right edge is the preview's.
+        assert_eq!(resized(900.0, 890.0, Some(false), 450.0, 400.0), (450.0, 450.0));
+        assert_eq!(resized(900.0, 5.0, Some(false), 450.0, 400.0), (500.0, 400.0));
+        // Open on the left: the left edge is.
+        assert_eq!(resized(900.0, 5.0, Some(true), 450.0, 400.0), (450.0, 450.0));
+        assert_eq!(resized(500.0, 495.0, Some(true), 450.0, 400.0), (200.0, 400.0));
     }
 }

@@ -2,8 +2,9 @@
 //! whole text or image, and under a line what is known about the copy.
 
 use gpui::{
-    ClickEvent, Context, Div, InteractiveElement, IntoElement, ObjectFit, ParentElement,
-    StatefulInteractiveElement, Styled, StyledImage, div, img, px,
+    AppContext, ClickEvent, Context, Div, InteractiveElement, IntoElement, ObjectFit,
+    ParentElement, StatefulInteractiveElement, Styled, StyledImage, div, img,
+    prelude::FluentBuilder, px,
 };
 use hepatis_core::item::Item;
 use hepatis_core::pasteboard as pb;
@@ -51,18 +52,48 @@ fn info(label: &'static str, value: String, theme: &Theme) -> Div {
         .child(div().min_w_0().child(value))
 }
 
-fn button(id: &'static str, label: String, help: String, theme: &Theme) -> gpui::Stateful<Div> {
+/// A toolbar button: an SF Symbol, its help on hover, as Maccy's.
+fn button(
+    id: &'static str,
+    symbol: &'static str,
+    help: String,
+    enabled: bool,
+    theme: &Theme,
+    shell: &Shell,
+) -> gpui::Stateful<Div> {
+    let icon = shell.symbols.get(symbol, theme.dark);
     div()
         .id(id)
         .h(px(23.0))
-        .px_2()
+        .min_w(px(23.0))
+        .px_1()
         .flex()
         .items_center()
-        .gap_1()
+        .justify_center()
         .rounded(px(5.0))
-        .hover(|button| button.bg(theme.field))
-        .child(label)
-        .child(div().text_color(theme.secondary).child(help))
+        .when(enabled, |button| button.hover(|button| button.bg(theme.field)))
+        .when(!enabled, |button| button.opacity(0.4))
+        .children(icon.map(|(icon, w, h)| img(icon).w(px(w as f32)).h(px(h as f32))))
+        .tooltip(move |_, cx| cx.new(|_| Tooltip(help.clone().into())).into())
+}
+
+/// The help shown over a toolbar button.
+struct Tooltip(gpui::SharedString);
+
+impl gpui::Render for Tooltip {
+    fn render(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = Theme::of(window, cx.global::<Shell>().accent);
+        div()
+            .px_2()
+            .py_1()
+            .rounded(px(5.0))
+            .bg(theme.window)
+            .border_1()
+            .border_color(theme.border)
+            .text_size(px(11.0))
+            .text_color(theme.text)
+            .child(self.0.clone())
+    }
 }
 
 pub fn render(
@@ -80,19 +111,60 @@ pub fn render(
         let effects = cx.global_mut::<Shell>().app.delete_clicked();
         Popup::later(effects, cx);
     });
+    let edit_clicked = cx.listener(|_, _: &ClickEvent, _, cx| {
+        let effects = cx.global::<Shell>().app.edit_clicked();
+        Popup::later(effects, cx);
+    });
+    let copy_clicked = cx.listener(|_, _: &ClickEvent, _, cx| {
+        let effects = cx.global::<Shell>().app.copy_text_clicked();
+        Popup::later(effects, cx);
+    });
     let shell = cx.global::<Shell>();
     let settings = &shell.app.settings;
-    let pin = if item.is_pinned() { "Unpin" } else { "Pin" };
+    let (pin_symbol, pin_help) = if item.is_pinned() {
+        ("pin.slash.fill", "Press {pinKey} to unpin.")
+    } else {
+        ("pin", "Press {pinKey} to pin.")
+    };
+    let pin_help = pin_help.replace("{pinKey}", &settings.pin_shortcut.to_string());
+    let delete_help = "Press {deleteKey} to delete."
+        .replace("{deleteKey}", &settings.delete_shortcut.to_string());
+    let extracted = shell.app.extracted_text().is_some();
+    let editable = shell.app.editor().is_some();
     let toolbar = div()
         .flex()
         .flex_none()
+        .justify_end()
         .gap_1()
+        .when(item.has_image(), |toolbar| {
+            toolbar.child(
+                button(
+                    "preview-copy-text",
+                    "text.viewfinder",
+                    "Copy extracted text.".into(),
+                    extracted,
+                    theme,
+                    shell,
+                )
+                .when(extracted, |button| button.on_click(copy_clicked)),
+            )
+        })
         .child(
-            button("preview-pin", pin.into(), settings.pin_shortcut.to_string(), theme)
-                .on_click(pin_clicked),
+            button("preview-pin", pin_symbol, pin_help, true, theme, shell).on_click(pin_clicked),
         )
         .child(
-            button("preview-delete", "Delete".into(), settings.delete_shortcut.to_string(), theme)
+            button(
+                "preview-edit",
+                "pencil.and.list.clipboard",
+                "Edit item".into(),
+                editable,
+                theme,
+                shell,
+            )
+            .when(editable, |button| button.on_click(edit_clicked)),
+        )
+        .child(
+            button("preview-delete", "trash", delete_help, true, theme, shell)
                 .on_click(delete_clicked),
         );
 

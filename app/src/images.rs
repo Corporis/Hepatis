@@ -81,6 +81,28 @@ impl Icons {
     }
 }
 
+/// A symbol drawn, and its size in points.
+pub type Symbol = (Arc<Image>, f64, f64);
+
+/// SF Symbols for the preview's toolbar, white for dark mode or black.
+#[derive(Default)]
+pub struct Symbols {
+    cache: RefCell<HashMap<(&'static str, bool), Option<Symbol>>>,
+}
+
+impl Symbols {
+    /// The symbol and the size to draw it at, in points.
+    pub fn get(&self, name: &'static str, white: bool) -> Option<Symbol> {
+        if let Some(symbol) = self.cache.borrow().get(&(name, white)) {
+            return symbol.clone();
+        }
+        let symbol = hepatis_macos::image::symbol(name, 13.0, white)
+            .map(|(png, w, h)| (Arc::new(Image::from_bytes(ImageFormat::Png, png)), w, h));
+        self.cache.borrow_mut().insert((name, white), symbol.clone());
+        symbol
+    }
+}
+
 /// How tall a row is: an image row fits its thumbnail and 5 points above
 /// and below it; while the image is read, the tallest thumbnail.
 pub fn row_height(shell: &Shell, item: &Item) -> f64 {

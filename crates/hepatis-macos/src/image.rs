@@ -81,3 +81,40 @@ pub fn app_icon(bundle_id: Option<&str>, pixels: u32) -> Option<Vec<u8>> {
         png.map(|png| png.to_vec())
     }
 }
+
+/// An SF Symbol drawn in white or black, as PNG at twice `points`, with
+/// the size in points it is drawn at: the preview's toolbar icons.
+pub fn symbol(name: &str, points: f64, white: bool) -> Option<(Vec<u8>, f64, f64)> {
+    use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
+    let name = NSString::from_str(name);
+    // SAFETY: as in `app_icon`; the configurations are made by their class
+    // methods from a CGFloat size and weight and an NSColor, and applied
+    // with `imageWithSymbolConfiguration:`, which returns a new image.
+    unsafe {
+        let nothing: *const AnyObject = std::ptr::null();
+        let image: Option<Retained<AnyObject>> = msg_send![class!(NSImage), imageWithSystemSymbolName: &*name, accessibilityDescription: nothing];
+        let image = image?;
+        let color: Retained<AnyObject> = msg_send![class!(NSColor), colorWithWhite: if white { 1.0f64 } else { 0.0f64 }, alpha: 0.85f64];
+        let sized: Retained<AnyObject> = msg_send![class!(NSImageSymbolConfiguration), configurationWithPointSize: points, weight: 0.0f64];
+        let tinted: Retained<AnyObject> = msg_send![class!(NSImageSymbolConfiguration), configurationWithHierarchicalColor: &*color];
+        let both: Retained<AnyObject> =
+            msg_send![&*sized, configurationByApplyingConfiguration: &*tinted];
+        let image: Option<Retained<AnyObject>> =
+            msg_send![&*image, imageWithSymbolConfiguration: &*both];
+        let image = image?;
+        let size: NSSize = msg_send![&*image, size];
+        let mut rect =
+            NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(size.width * 2.0, size.height * 2.0));
+        let cg: *mut CGImage =
+            msg_send![&*image, CGImageForProposedRect: &mut rect, context: nothing, hints: nothing];
+        if cg.is_null() {
+            return None;
+        }
+        let rep: Option<Retained<AnyObject>> =
+            msg_send![msg_send![class!(NSBitmapImageRep), alloc], initWithCGImage: cg];
+        let properties: Retained<AnyObject> = msg_send![class!(NSDictionary), dictionary];
+        let png: Option<Retained<NSData>> =
+            msg_send![&*rep?, representationUsingType: PNG, properties: &*properties];
+        png.map(|png| (png.to_vec(), size.width, size.height))
+    }
+}
