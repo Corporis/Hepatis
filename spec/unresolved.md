@@ -18,6 +18,10 @@ is an assumption the code makes.
   non-activating panel. It has no "Don't ask again" box.
 - **Menu bar icon position.** The popup opens under the pointer's x, just
   below the menu bar, not from the icon's own frame.
+- **Settings window.** Hepatis is an accessory app; assumed that
+  `activate` brings its settings window to the front and gives it the
+  keyboard, that the pop-up menus draw over the rows below them, and that
+  the open panel for choosing an app to ignore returns `.app` bundles.
 - **V on other layouts.** The paste key is key code 9. Maccy looks up where V
   is on the current layout (Dvorak).
 

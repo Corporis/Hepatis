@@ -10,6 +10,10 @@ pub struct Theme {
     pub field: Rgba,
     pub accent: Hsla,
     pub on_accent: Rgba,
+    /// An ordinary window's background, and its buttons and their edges.
+    pub window: Rgba,
+    pub control: Rgba,
+    pub border: Rgba,
 }
 
 impl Theme {
@@ -27,6 +31,9 @@ impl Theme {
                 field: rgba(0xffffff1a),
                 accent,
                 on_accent: rgba(0xffffffff),
+                window: rgba(0x2a2a2aff),
+                control: rgba(0xffffff26),
+                border: rgba(0xffffff26),
             }
         } else {
             Self {
@@ -37,6 +44,9 @@ impl Theme {
                 field: rgba(0x0000000f),
                 accent,
                 on_accent: rgba(0xffffffff),
+                window: rgba(0xecececff),
+                control: rgba(0xffffffff),
+                border: rgba(0x00000033),
             }
         }
     }

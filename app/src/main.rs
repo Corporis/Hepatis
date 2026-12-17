@@ -3,9 +3,13 @@
 //! `hepatis-core`; this crate draws the popup and carries out the effects.
 
 #[cfg(target_os = "macos")]
+mod field;
+#[cfg(target_os = "macos")]
 mod hotkey;
 #[cfg(target_os = "macos")]
 mod popup;
+#[cfg(target_os = "macos")]
+mod settings;
 #[cfg(target_os = "macos")]
 mod shell;
 #[cfg(target_os = "macos")]

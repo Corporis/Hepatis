@@ -8,7 +8,7 @@ use hepatis_core::layout::{Point, Rect};
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, class, msg_send};
 use objc2_app_kit::{NSColor, NSColorSpace, NSScreen, NSWorkspace};
-use objc2_foundation::{NSPoint, NSProcessInfo, NSRect};
+use objc2_foundation::{NSBundle, NSPoint, NSProcessInfo, NSRect, NSString};
 
 /// Bundle id of the app in front, which is where a copy came from.
 pub fn front_app() -> Option<String> {
@@ -77,4 +77,10 @@ pub fn accent() -> Option<(f32, f32, f32)> {
 /// The major version of macOS: 15, 26.
 pub fn os_major() -> u32 {
     NSProcessInfo::processInfo().operatingSystemVersion().majorVersion as u32
+}
+
+/// The bundle id of the app at `path`, for the list of ignored apps.
+pub fn bundle_id_of(path: &std::path::Path) -> Option<String> {
+    let bundle = NSBundle::bundleWithPath(&NSString::from_str(&path.to_string_lossy()))?;
+    bundle.bundleIdentifier().map(|id| id.to_string())
 }

@@ -45,21 +45,21 @@ id = "HEP-IGN-002"
 title = "Five more types are ignored by default; the user may remove them or add others"
 status = "partial"
 evidence = "hepatis-core capture::tests"
-note = "The rule works from settings.toml; there is no settings pane yet."
+note = "Built on a Mac in CI; not yet seen running."
 
 [[feature]]
 id = "HEP-IGN-003"
 title = "Ignore applications, or record only the listed ones"
 status = "partial"
 evidence = "hepatis-core capture::tests"
-note = "From settings.toml only."
+note = "Built on a Mac in CI; not yet seen running."
 
 [[feature]]
 id = "HEP-IGN-004"
 title = "Ignore text matching regular expressions"
 status = "partial"
 evidence = "hepatis-core capture::tests"
-note = "From settings.toml only."
+note = "Built on a Mac in CI; not yet seen running."
 
 [[feature]]
 id = "HEP-HIST-001"
@@ -87,7 +87,7 @@ id = "HEP-HIST-004"
 title = "Sort by last copy, first copy or number of copies"
 status = "partial"
 evidence = "hepatis-core history::tests::sorting_by_number_of_copies"
-note = "From settings.toml only."
+note = "Built on a Mac in CI; not yet seen running."
 
 [[feature]]
 id = "HEP-HIST-005"
@@ -213,7 +213,7 @@ id = "HEP-FOOT-002"
 title = "Clear on quit; clear the system clipboard too"
 status = "partial"
 evidence = "hepatis-core app::tests"
-note = "From settings.toml only."
+note = "Built on a Mac in CI; not yet seen running."
 
 [[feature]]
 id = "HEP-MENU-001"
@@ -224,9 +224,10 @@ note = "Placeholder icon; it does not dim while paused."
 
 [[feature]]
 id = "HEP-SET-001"
-title = "Settings window with General, Storage, Appearance, Pins, Ignore and Advanced panes"
-status = "todo"
-note = "Preferences opens settings.toml in a text editor for now."
+title = "Settings window with Maccy's panes and labels: General, Storage, Appearance, Ignore, Advanced; a change takes effect at once"
+status = "partial"
+evidence = "app settings.rs, hepatis-core app::tests::changed_settings_reach_the_history"
+note = "Built on a Mac in CI; not yet seen running. Panes are chosen from a row of segments, not a toolbar with icons. Missing: launch at login, updates, notifications and sounds, the screen to open on, reset position."
 
 [[feature]]
 id = "HEP-IMG-001"

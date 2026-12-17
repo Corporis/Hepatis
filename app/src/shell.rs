@@ -4,10 +4,12 @@
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use global_hotkey::hotkey::HotKey;
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use gpui::{
-    ActivationPolicy, App, AppContext, Bounds, Global, PromptLevel, WindowBackgroundAppearance,
-    WindowBounds, WindowHandle, WindowKind, WindowOptions, point, px, size,
+    ActivationPolicy, App, AppContext, Bounds, Global, PromptLevel, TitlebarOptions,
+    WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions, point, px,
+    size,
 };
 use hepatis_core::capture::{self, Decision};
 use hepatis_core::footer::{CLEAR_CONFIRMATION, Entry};
@@ -21,6 +23,7 @@ use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, 
 
 use crate::hotkey;
 use crate::popup::{self, Popup};
+use crate::settings::SettingsView;
 
 const ABOUT_URL: &str = "https://github.com/Corporis/hepatis";
 
@@ -39,7 +42,10 @@ pub struct Shell {
     settings_path: PathBuf,
     change_count: i64,
     tray: TrayIcon,
-    _hotkeys: Option<GlobalHotKeyManager>,
+    hotkeys: Option<GlobalHotKeyManager>,
+    /// The shortcut registered now, to take back when it changes.
+    hotkey: Option<HotKey>,
+    settings: Option<WindowHandle<SettingsView>>,
 }
 impl Global for Shell {}
 
@@ -97,7 +103,7 @@ pub fn run() {
                 return;
             }
         };
-        let hotkeys = register_hotkey(&app.settings, commands.clone());
+        let (hotkeys, hotkey) = register_hotkey(&app.settings, commands.clone());
         cx.set_global(Shell {
             app,
             metrics: Metrics::for_macos(desktop::os_major()),
@@ -108,7 +114,9 @@ pub fn run() {
             // What is on the pasteboard at launch is not recorded.
             change_count: pasteboard::change_count(),
             tray,
-            _hotkeys: hotkeys,
+            hotkeys,
+            hotkey,
+            settings: None,
         });
         update_tray(cx);
 
@@ -150,24 +158,79 @@ fn hotkey_pressed(cx: &mut App) -> Vec<Effect> {
 fn register_hotkey(
     settings: &Settings,
     commands: async_channel::Sender<Command>,
-) -> Option<GlobalHotKeyManager> {
+) -> (Option<GlobalHotKeyManager>, Option<HotKey>) {
     let manager = GlobalHotKeyManager::new()
         .inspect_err(|error| eprintln!("hepatis: no system-wide shortcut: {error}"))
-        .ok()?;
-    let Some(key) = hotkey::global(settings.popup_shortcut) else {
-        eprintln!("hepatis: {} cannot be a system-wide shortcut", settings.popup_shortcut);
-        return Some(manager);
-    };
-    if let Err(error) = manager.register(key) {
-        eprintln!("hepatis: cannot register {}: {error}", settings.popup_shortcut);
-    }
-    let id = key.id();
+        .ok();
+    // Hepatis registers one shortcut, so any press is that one.
     GlobalHotKeyEvent::set_event_handler(Some(move |event: GlobalHotKeyEvent| {
-        if event.id() == id && event.state() == HotKeyState::Pressed {
+        if event.state() == HotKeyState::Pressed {
             let _ = commands.try_send(Command::Hotkey);
         }
     }));
-    Some(manager)
+    let key = manager.as_ref().and_then(|manager| bind(manager, settings));
+    (manager, key)
+}
+
+fn bind(manager: &GlobalHotKeyManager, settings: &Settings) -> Option<HotKey> {
+    let Some(key) = hotkey::global(settings.popup_shortcut) else {
+        eprintln!("hepatis: {} cannot be a system-wide shortcut", settings.popup_shortcut);
+        return None;
+    };
+    manager
+        .register(key)
+        .inspect_err(|error| {
+            eprintln!("hepatis: cannot register {}: {error}", settings.popup_shortcut)
+        })
+        .ok()
+        .map(|()| key)
+}
+
+/// The popup shortcut was changed in the settings.
+fn rebind(cx: &mut App) {
+    let shell = shell(cx);
+    let Some(manager) = &shell.hotkeys else { return };
+    if let Some(old) = shell.hotkey.take() {
+        let _ = manager.unregister(old);
+    }
+    shell.hotkey = bind(manager, &shell.app.settings);
+}
+
+/// Changes the settings as the settings window asks, and lets the
+/// history, the shortcut, the icon and the file follow.
+pub fn change_settings(cx: &mut App, change: impl FnOnce(&mut Settings)) {
+    let mut new = shell(cx).app.settings.clone();
+    change(&mut new);
+    let effects = shell(cx).app.apply_settings(new);
+    perform(effects, cx);
+}
+
+fn open_settings(cx: &mut App) {
+    if let Some(window) = shell(cx).settings
+        && window.update(cx, |_, window, _| window.activate_window()).is_ok()
+    {
+        cx.activate(true);
+        return;
+    }
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+            None,
+            size(px(crate::settings::WIDTH), px(crate::settings::HEIGHT)),
+            cx,
+        ))),
+        titlebar: Some(TitlebarOptions { title: Some("Hepatis".into()), ..Default::default() }),
+        is_resizable: false,
+        is_minimizable: false,
+        ..Default::default()
+    };
+    match cx.open_window(options, |window, cx| cx.new(|cx| SettingsView::new(window, cx))) {
+        Ok(window) => {
+            shell(cx).settings = Some(window);
+            // An accessory app is not brought forward by its own window.
+            cx.activate(true);
+        }
+        Err(error) => eprintln!("hepatis: cannot open the settings: {error}"),
+    }
 }
 
 fn tray(commands: async_channel::Sender<Command>) -> Result<TrayIcon, Box<dyn std::error::Error>> {
@@ -283,12 +346,10 @@ pub fn perform(effects: Vec<Effect>, cx: &mut App) {
             Effect::ClearPasteboard => pasteboard::clear(),
             Effect::Confirm(entry) => confirm(entry, cx),
             Effect::OpenPreferences => {
-                // Until the settings window exists, the file itself.
                 close(cx);
-                save_settings(cx);
-                let path = shell(cx).settings_path.clone();
-                let _ = std::process::Command::new("open").arg("-t").arg(path).spawn();
+                open_settings(cx);
             }
+            Effect::HotkeyChanged => rebind(cx),
             Effect::OpenAbout => {
                 close(cx);
                 cx.open_url(ABOUT_URL);

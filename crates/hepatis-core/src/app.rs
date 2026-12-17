@@ -42,6 +42,8 @@ pub enum Effect {
     ScrollTo(i64),
     /// The settings changed and want saving.
     SaveSettings,
+    /// The popup shortcut changed; the system-wide one must follow.
+    HotkeyChanged,
     /// The store failed.
     Failed(String),
 }
@@ -517,6 +519,37 @@ impl App {
         effects
     }
 
+    // The settings window.
+
+    /// Takes the settings as the window changed them and brings the
+    /// history in line: order, titles, size.
+    pub fn apply_settings(&mut self, mut new: Settings) -> Vec<Effect> {
+        new.clamp();
+        let old = std::mem::replace(&mut self.settings, new);
+        let mut effects = Vec::new();
+        if old.show_special_symbols != self.settings.show_special_symbols
+            && let Err(error) = self.history.retitle(&self.settings)
+        {
+            effects.push(Effect::Failed(error.to_string()));
+        }
+        if old.history_size != self.settings.history_size
+            && let Err(error) = self.history.resize(&self.settings)
+        {
+            effects.push(Effect::Failed(error.to_string()));
+        }
+        // Also searches again, in the mode now chosen.
+        self.history.resort(&self.settings);
+        if matches!(self.selection, Some(Target::Item(id)) if self.history.get(id).is_none()) {
+            self.selection = None;
+        }
+        self.swap_clear_entry();
+        if old.popup_shortcut != self.settings.popup_shortcut {
+            effects.push(Effect::HotkeyChanged);
+        }
+        effects.push(Effect::SaveSettings);
+        effects
+    }
+
     // Changing the history.
 
     fn toggle_pin(&mut self) -> Vec<Effect> {
@@ -940,6 +973,34 @@ mod tests {
         assert!(app.preview_open());
         app.closed();
         assert!(!app.preview_open());
+    }
+
+    #[test]
+    fn changed_settings_reach_the_history() {
+        let mut app = app(&[" a", "b", "c"]);
+        let mut new = app.settings.clone();
+        new.history_size = 2;
+        new.show_special_symbols = false;
+        new.sort_by = crate::settings::SortBy::FirstCopiedAt;
+        assert_eq!(app.apply_settings(new), [Effect::SaveSettings]);
+        let titles: Vec<&str> = app.rows().iter().map(|row| row.item.title.as_str()).collect();
+        assert_eq!(titles, ["c", "b"]);
+
+        let mut new = app.settings.clone();
+        new.popup_shortcut = Shortcut::new(Key::Char('v'), CMD | OPT);
+        new.history_size = 5000;
+        assert_eq!(app.apply_settings(new), [Effect::HotkeyChanged, Effect::SaveSettings]);
+        assert_eq!(app.settings.history_size, 999);
+    }
+
+    #[test]
+    fn a_smaller_history_can_take_the_highlighted_row_away() {
+        let mut app = app(&["a", "b"]);
+        press(&mut app, Key::Down, Mods::NONE);
+        let mut new = app.settings.clone();
+        new.history_size = 1;
+        app.apply_settings(new);
+        assert_eq!(app.selection(), None);
     }
 
     #[test]
