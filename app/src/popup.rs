@@ -20,6 +20,7 @@ use gpui::{
 use hepatis_core::edit::{Edited, LineEdit};
 use hepatis_core::footer::Entry;
 use hepatis_core::keys::{row_shortcuts, visible_shortcut};
+use hepatis_core::l10n::t;
 use hepatis_core::layout::Rect;
 use hepatis_core::layout::{self, Chrome, Metrics};
 use hepatis_core::settings::{HighlightMatch, PinTo, Settings};
@@ -683,7 +684,7 @@ impl Render for Popup {
                     .items_center()
                     .truncate()
                     .child(div().w(px(1.0)).h(px(FONT_SIZE + 2.0)).flex_none().bg(theme.text))
-                    .child(div().text_color(theme.secondary).child(PLACEHOLDER))
+                    .child(div().text_color(theme.secondary).child(t(PLACEHOLDER)))
             } else {
                 let caret = Some(gpui::Hsla::from(theme.text));
                 let at = self.text_bounds.clone();

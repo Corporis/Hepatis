@@ -8,6 +8,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window, deferred, div, prelude::FluentBuilder, px,
 };
 use hepatis_core::keys::{ItemAction, Key, Mods, Shortcut};
+use hepatis_core::l10n::t;
 use hepatis_core::pasteboard as pb;
 use hepatis_core::settings::{
     HighlightMatch, MenuIcon, PinTo, PopupPosition, SearchMode, SearchVisibility, Settings, SortBy,
@@ -204,7 +205,7 @@ impl SettingsView {
         let label = options
             .iter()
             .find(|(value, _)| *value == current)
-            .map_or(String::new(), |(_, l)| l.as_ref().to_string());
+            .map_or(String::new(), |(_, l)| t(l.as_ref()).to_string());
         let button = Self::button(id, theme)
             .gap_2()
             .child(label)
@@ -226,7 +227,7 @@ impl SettingsView {
                     .rounded(px(4.0))
                     .hover(|choice| choice.bg(theme.accent).text_color(theme.on_accent))
                     .child(div().w(px(12.0)).child(if value == current { "✓" } else { "" }))
-                    .child(label.as_ref().to_string())
+                    .child(t(label.as_ref()).to_string())
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.open_picker = None;
                         Self::set(cx, |settings| set(settings, value));
@@ -270,7 +271,11 @@ impl SettingsView {
             .w(px(130.0))
             .justify_center()
             .when(recording, |button| button.border_color(theme.accent).text_color(theme.secondary))
-            .child(if recording { "Press shortcut…".to_string() } else { shortcut.to_string() })
+            .child(if recording {
+                t("Press shortcut…").to_string()
+            } else {
+                shortcut.to_string()
+            })
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 this.recording = if recording { None } else { Some(which) };
                 window.focus(&this.focus, cx);
@@ -356,11 +361,15 @@ impl SettingsView {
                 .find(|mods| ItemAction::from_mods(*mods, settings) == Some(action))
                 .map_or(String::new(), |mods| mods.to_string())
         };
-        let modifiers = format!(
-            "Customize the behavior when selecting item:\n• Select with {} pressed to copy item.\n• Select with {} pressed to copy and paste item.\n• Select with {} pressed to copy, clear formatting, and paste item.",
+        let modifiers = [
             held(ItemAction::Copy),
             held(ItemAction::Paste),
             held(ItemAction::PasteWithoutFormatting),
+        ]
+        .iter()
+        .fold(
+            t("Customize the behavior when selecting item:\n• Select with {} pressed to copy item.\n• Select with {} pressed to copy and paste item.\n• Select with {} pressed to copy, clear formatting, and paste item.").to_string(),
+            |text, mods| text.replacen("{}", mods, 1),
         );
         const MODES: [(SearchMode, &str); 4] = [
             (SearchMode::Exact, "Exact"),
@@ -495,7 +504,7 @@ impl SettingsView {
                     .child(note("Change what types of copied content should be stored.", theme)),
             ))
             .child(row(
-                "Size:",
+                "Storage|Size:",
                 div()
                     .flex()
                     .items_center()
@@ -739,7 +748,7 @@ fn check(id: &'static str, label: &'static str, on: bool, theme: &Theme) -> Stat
                 mark.bg(theme.control)
             }
         });
-    div().id(id).flex().items_center().gap_2().child(mark).child(label)
+    div().id(id).flex().items_center().gap_2().child(mark).child(t(label))
 }
 
 /// The line between groups of a pane, as Maccy's sections have.
@@ -765,13 +774,15 @@ fn row(label: &'static str, control: impl IntoElement) -> Div {
                 .flex_none()
                 .items_center()
                 .justify_end()
-                .child(label),
+                .child(t(label)),
         )
         .child(control)
 }
 
 fn note(text: impl Into<SharedString>, theme: &Theme) -> Div {
-    div().text_size(px(11.0)).text_color(theme.secondary).child(text.into())
+    let text: SharedString = text.into();
+    let text: SharedString = t(&text).to_string().into();
+    div().text_size(px(11.0)).text_color(theme.secondary).child(text)
 }
 
 /// A row of segments, one chosen: the panes, and the tabs of Ignore.
@@ -791,7 +802,7 @@ fn segments<T: Copy + PartialEq, L: Fn(&ClickEvent, &mut Window, &mut gpui::App)
             .items_center()
             .rounded(px(5.0))
             .when(*value == current, |segment| segment.bg(theme.accent).text_color(theme.on_accent))
-            .child(*label)
+            .child(t(label))
             .on_click(on_click(*value))
     });
     div()

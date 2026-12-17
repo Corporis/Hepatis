@@ -7,6 +7,7 @@ use gpui::{
     prelude::FluentBuilder, px,
 };
 use hepatis_core::item::Item;
+use hepatis_core::l10n::t;
 use hepatis_core::pasteboard as pb;
 use hepatis_core::preview;
 use hepatis_macos::{desktop, text};
@@ -48,7 +49,7 @@ fn info(label: &'static str, value: String, theme: &Theme) -> Div {
     div()
         .flex()
         .gap_1()
-        .child(div().flex_none().text_color(theme.secondary).child(label))
+        .child(div().flex_none().text_color(theme.secondary).child(t(label)))
         .child(div().min_w_0().child(value))
 }
 
@@ -141,7 +142,7 @@ pub fn render(
                 button(
                     "preview-copy-text",
                     "text.viewfinder",
-                    "Copy extracted text.".into(),
+                    t("Copy extracted text.").into(),
                     extracted,
                     theme,
                     shell,
@@ -156,7 +157,7 @@ pub fn render(
             button(
                 "preview-edit",
                 "pencil.and.list.clipboard",
-                "Edit item".into(),
+                t("Edit item").into(),
                 editable,
                 theme,
                 shell,
@@ -213,7 +214,7 @@ pub fn render(
             .flex()
             .gap_1()
             .items_center()
-            .child(div().flex_none().text_color(theme.secondary).child("Application:"))
+            .child(div().flex_none().text_color(theme.secondary).child(t("Application:")))
             .children(icon.map(|icon| gpui::img(icon).flex_none().size(gpui::px(11.0))))
             .child(div().min_w_0().child(name));
         lines.push(line);

@@ -16,6 +16,7 @@ use hepatis_core::app::EditorContent;
 use hepatis_core::capture::{self, Decision};
 use hepatis_core::footer::{CLEAR_CONFIRMATION, Entry};
 use hepatis_core::item::Reading;
+use hepatis_core::l10n::{self, t};
 use hepatis_core::layout::{self, Metrics, Size, Surroundings};
 use hepatis_core::pasteboard as pb;
 use hepatis_core::settings::PopupPosition;
@@ -70,6 +71,9 @@ fn now_ms() -> i64 {
 }
 
 pub fn run() {
+    // The interface speaks the first of the user's languages it knows.
+    let languages = desktop::preferred_languages();
+    l10n::choose(languages.iter().map(String::as_str));
     let dir = data_dir();
     if let Err(error) = std::fs::create_dir_all(&dir) {
         eprintln!("hepatis: cannot create {}: {error}", dir.display());
@@ -458,11 +462,11 @@ fn confirm(entry: Entry, cx: &mut App) {
         // gives up the keyboard to it at once.
         let text = &CLEAR_CONFIRMATION;
         let texts = alert::Texts {
-            message: text.message,
-            comment: text.comment,
-            confirm: text.confirm,
-            cancel: text.cancel,
-            suppress: text.suppress,
+            message: t(text.message),
+            comment: t(text.comment),
+            confirm: t(text.confirm),
+            cancel: t(text.cancel),
+            suppress: t(text.suppress),
         };
         alert::confirm(view, &texts, move |confirmed, suppress| {
             let _ = answer.try_send((confirmed, suppress));
@@ -493,28 +497,28 @@ fn edit(id: i64, cx: &mut App) {
                 text,
                 editable: !too_long,
                 warning: if *too_long {
-                    Some("Text contains paragraphs that are too long to edit.")
+                    Some(t("Text contains paragraphs that are too long to edit."))
                 } else if *rich {
-                    Some("Editing will discard all formatting.")
+                    Some(t("Editing will discard all formatting."))
                 } else {
                     None
                 },
             },
             EditorContent::NotText => {
-                editor::Content::NotText("Non-editable content (image or file)")
+                editor::Content::NotText(t("Non-editable content (image or file)"))
             }
         };
         let texts = editor::Spec {
-            heading: "Edit item",
-            title_label: "Title",
+            heading: t("Edit item"),
+            title_label: t("Title"),
             title: &spec.title,
             title_editable: spec.title_editable,
-            key_label: "Key",
+            key_label: t("Key"),
             pin,
-            content_label: "Content",
+            content_label: t("Content"),
             content,
-            done: "Done",
-            cancel: "Cancel",
+            done: t("Done"),
+            cancel: t("Cancel"),
         };
         editor::open(view, &texts, move |done| {
             let _ = answer.try_send(done);

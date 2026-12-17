@@ -1,0 +1,3 @@
+/* The app keeps its name in every language. */
+"CFBundleDisplayName" = "Hepatis";
+"CFBundleName" = "Hepatis";

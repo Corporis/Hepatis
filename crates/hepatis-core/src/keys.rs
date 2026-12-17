@@ -129,7 +129,7 @@ impl Key {
             Key::Return => "↩".into(),
             Key::KeypadEnter => "⌅".into(),
             Key::Escape => "⎋".into(),
-            Key::Space => "Space".into(),
+            Key::Space => crate::l10n::t("Space").into(),
             Key::Tab => "⇥".into(),
             Key::Up => "↑".into(),
             Key::Down => "↓".into(),

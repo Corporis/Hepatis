@@ -15,6 +15,7 @@ pub mod footer;
 pub mod history;
 pub mod item;
 pub mod keys;
+pub mod l10n;
 pub mod layout;
 pub mod pasteboard;
 pub mod pins;

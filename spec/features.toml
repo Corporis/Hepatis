@@ -266,9 +266,10 @@ note = "Built on a Mac in CI; not yet seen running. Maccy's two sounds are its o
 
 [[feature]]
 id = "HEP-L10N-001"
-title = "Localisation"
-status = "todo"
-note = "English strings, as Maccy's base."
+title = "Localisation: English, simplified and traditional Chinese, chosen from the user's languages"
+status = "partial"
+note = "Built on a Mac in CI; not yet seen running. Maccy has 40-odd languages; Hepatis has these three so far, in its own words, not Maccy's translations."
+evidence = "hepatis-core l10n::tests"
 
 [[feature]]
 id = "HEP-MULTI-001"

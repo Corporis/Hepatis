@@ -167,3 +167,12 @@ pub fn screen_names() -> Vec<String> {
         .map(|screen| screen.localizedName().to_string())
         .collect()
 }
+
+/// The user's languages, most preferred first, as BCP 47 tags.
+pub fn preferred_languages() -> Vec<String> {
+    // SAFETY: `+[NSLocale preferredLanguages]` takes nothing and returns an
+    // NSArray of NSStrings.
+    let languages: Retained<objc2_foundation::NSArray<NSString>> =
+        unsafe { msg_send![class!(NSLocale), preferredLanguages] };
+    languages.iter().map(|tag| tag.to_string()).collect()
+}

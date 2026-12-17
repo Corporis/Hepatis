@@ -35,23 +35,24 @@ pub const CLEAR_CONFIRMATION: Confirmation = Confirmation {
 
 impl Entry {
     pub fn title(self) -> &'static str {
-        match self {
+        crate::l10n::t(match self {
             Entry::Clear => "Clear",
             Entry::ClearAll => "Clear all",
             Entry::Preferences => "Preferences…",
             Entry::About => "About",
             Entry::Quit => "Quit",
-        }
+        })
     }
 
     pub fn help(self) -> Option<&'static str> {
-        match self {
+        let help = match self {
             Entry::Clear => Some("Clear unpinned items.\nSelect with ⇧ to clear all."),
             Entry::ClearAll => Some("Clear all items."),
             Entry::Preferences => None,
             Entry::About => Some("Read more about the application."),
             Entry::Quit => Some("Quit the application."),
-        }
+        };
+        help.map(crate::l10n::t)
     }
 
     pub fn shortcut(self) -> Option<Shortcut> {

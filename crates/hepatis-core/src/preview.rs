@@ -18,7 +18,7 @@ pub fn text(full: &str) -> String {
 pub fn byte_size(bytes: u64) -> String {
     const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
     if bytes < 1000 {
-        return format!("{bytes} bytes");
+        return format!("{bytes} {}", crate::l10n::t("bytes"));
     }
     let mut value = bytes as f64 / 1000.0;
     let mut unit = 0;
@@ -45,7 +45,7 @@ pub fn hints(item: &Item, settings: &Settings, preview_open: bool) -> Vec<String
         (preview, settings.preview_shortcut),
     ]
     .into_iter()
-    .map(|(text, shortcut)| text.replace("{}", &shortcut.to_string()))
+    .map(|(text, shortcut)| crate::l10n::t(text).replace("{}", &shortcut.to_string()))
     .collect()
 }
 
