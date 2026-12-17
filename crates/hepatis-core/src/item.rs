@@ -79,6 +79,15 @@ impl Item {
         self.has(pb::UNIVERSAL_CLIPBOARD)
     }
 
+    /// Whose icon stands beside the item: the app it was copied in, or
+    /// iCloud's for a copy from another device. None: the unknown-app icon.
+    pub fn icon_app(&self) -> Option<&str> {
+        if self.from_universal_clipboard() {
+            return Some("com.apple.finder.Open-iCloudDrive");
+        }
+        self.application.as_deref()
+    }
+
     /// Whether a copy with `contents` is this item again: everything in it
     /// that is not volatile is already here, byte for byte.
     pub fn supersedes(&self, contents: &[Content]) -> bool {

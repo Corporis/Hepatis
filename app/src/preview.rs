@@ -135,7 +135,16 @@ pub fn render(
         item.application.as_deref().and_then(desktop::app_name)
     };
     if let Some(name) = application {
-        lines.push(info("Application:", name, theme));
+        let icon = shell.icons.get(item.icon_app());
+        // The icon goes between the label and the name, as in Maccy.
+        let line = div()
+            .flex()
+            .gap_1()
+            .items_center()
+            .child(div().flex_none().text_color(theme.secondary).child("Application:"))
+            .children(icon.map(|icon| gpui::img(icon).flex_none().size(gpui::px(11.0))))
+            .child(div().min_w_0().child(name));
+        lines.push(line);
     }
     if let Some(ready) = shell.images.ready(item.id) {
         lines.push(info("Dimensions:", format!("{}×{}", ready.width, ready.height), theme));

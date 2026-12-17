@@ -9,9 +9,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use global_hotkey::hotkey::HotKey;
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use gpui::{
-    ActivationPolicy, App, AppContext, Bounds, Global, PromptLevel, TitlebarOptions,
-    WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions, point, px,
-    size,
+    ActivationPolicy, App, AppContext, Bounds, Global, TitlebarOptions, WindowBackgroundAppearance,
+    WindowBounds, WindowHandle, WindowKind, WindowOptions, point, px, size,
 };
 use hepatis_core::capture::{self, Decision};
 use hepatis_core::footer::{CLEAR_CONFIRMATION, Entry};
@@ -20,11 +19,11 @@ use hepatis_core::layout::{self, Metrics, Size, Surroundings};
 use hepatis_core::pasteboard as pb;
 use hepatis_core::settings::PopupPosition;
 use hepatis_core::{Effect, History, Settings, Store};
-use hepatis_macos::{desktop, paste, pasteboard, status, text};
+use hepatis_macos::{alert, desktop, paste, pasteboard, status, system, text, vision};
 use tray_icon::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
 use crate::hotkey;
-use crate::images::Images;
+use crate::images::{Icons, Images};
 use crate::popup::{self, Popup};
 use crate::settings::SettingsView;
 
@@ -50,6 +49,7 @@ pub struct Shell {
     hotkey: Option<HotKey>,
     settings: Option<WindowHandle<SettingsView>>,
     pub images: Images,
+    pub icons: Icons,
 }
 impl Global for Shell {}
 
@@ -122,6 +122,7 @@ pub fn run() {
             hotkey,
             settings: None,
             images: Images::default(),
+            icons: Icons::default(),
         });
         update_tray(cx);
 
@@ -271,6 +272,38 @@ fn status_item(tray: &TrayIcon) -> Option<NonNull<c_void>> {
     NonNull::new(&*item as *const _ as *mut c_void)
 }
 
+/// The sounds of Maccy's notifications are its own; these are the
+/// system's nearest.
+mod sounds {
+    /// Something was put on the pasteboard from the popup.
+    pub const KNOCK: &str = "Tink";
+    /// A new item was recorded.
+    pub const WRITE: &str = "Pop";
+}
+
+/// Reads the text in a new image off the main thread and makes it the
+/// item's title, so that the image can be searched for, as in Maccy.
+fn recognize(id: i64, cx: &mut App) {
+    let history = &shell(cx).app.history;
+    let Some(kind) = history.get(id).and_then(|i| i.image_kind()).map(str::to_string) else {
+        return;
+    };
+    let Ok(Some(bytes)) = history.data(id, &kind) else { return };
+    let reading = cx.background_executor().spawn(async move { vision::recognize(&bytes) });
+    cx.spawn(async move |cx| {
+        let Some(text) = reading.await.filter(|text| !text.is_empty()) else { return };
+        cx.update(|cx| {
+            let app = &mut shell(cx).app;
+            let result = app.history.set_title(id, &text, &app.settings);
+            if let Err(error) = result {
+                eprintln!("hepatis: {error}");
+            }
+            refresh(cx);
+        });
+    })
+    .detach();
+}
+
 /// Looks for a new copy. macOS has no notification for it.
 fn poll(cx: &mut App) {
     let count = pasteboard::change_count();
@@ -281,6 +314,7 @@ fn poll(cx: &mut App) {
     shell.change_count = count;
     let snapshot = pasteboard::snapshot(desktop::front_app());
     let was_paused = shell.app.settings.ignore_events;
+    let mut new_image = None;
     if let Decision::Read(wanted) = capture::decide(&snapshot, &mut shell.app.settings) {
         let data = pasteboard::read(&wanted);
         if !data.is_empty() {
@@ -295,15 +329,24 @@ fn poll(cx: &mut App) {
             let (rtf, html) = (plain(pb::RTF, text::of_rtf), plain(pb::HTML, text::of_html));
             let reading =
                 Reading { data: &data, rtf_text: rtf.as_deref(), html_text: html.as_deref() };
-            if let Err(Effect::Failed(error)) =
-                shell.app.copied(&reading, snapshot.source_app, count, now_ms())
-            {
-                eprintln!("hepatis: {error}");
+            match shell.app.copied(&reading, snapshot.source_app, count, now_ms()) {
+                Ok(added) if added.is_new => {
+                    let title = shell.app.history.get(added.id).map(|i| i.title.clone());
+                    system::notify(&title.unwrap_or_default(), sounds::WRITE);
+                    new_image = Some(added.id);
+                }
+                Ok(_) => {}
+                Err(Effect::Failed(error)) => eprintln!("hepatis: {error}"),
+                Err(_) => {}
             }
         }
     }
-    if was_paused != shell.app.settings.ignore_events {
+    let paused_changed = was_paused != shell.app.settings.ignore_events;
+    if paused_changed {
         save_settings(cx);
+    }
+    if let Some(id) = new_image {
+        recognize(id, cx);
     }
     update_tray(cx);
     refresh(cx);
@@ -334,7 +377,11 @@ pub fn perform(effects: Vec<Effect>, cx: &mut App) {
             Effect::Close => close(cx),
             Effect::Write { id, remove_formatting } => {
                 match shell(cx).app.history.data_to_write(id, remove_formatting) {
-                    Ok(data) => pasteboard::write(&data),
+                    Ok(data) => {
+                        pasteboard::write(&data);
+                        let title = shell(cx).app.history.get(id).map(|i| i.title.clone());
+                        system::notify(&title.unwrap_or_default(), sounds::KNOCK);
+                    }
                     Err(error) => eprintln!("hepatis: {error}"),
                 }
             }
@@ -397,30 +444,30 @@ fn press_paste(cx: &mut App) {
 }
 
 fn confirm(entry: Entry, cx: &mut App) {
-    let Some(popup) = shell(cx).popup else {
-        // Asked from nowhere to show the alert on: nothing is cleared.
-        return;
-    };
+    // Asked from nowhere to show the alert on: nothing is cleared.
+    let Some(popup) = shell(cx).popup else { return };
+    let Some(view) = popup.read(cx).ok().and_then(|popup| popup.ns_view()) else { return };
     shell(cx).confirming = true;
-    let text = &CLEAR_CONFIRMATION;
-    let answer = popup.update(cx, |_, window, cx| {
-        window.prompt(
-            PromptLevel::Warning,
-            text.message,
-            Some(text.comment),
-            &[text.confirm, text.cancel],
-            cx,
-        )
-    });
+    let (answer, answered) = async_channel::bounded(1);
     cx.spawn(async move |cx| {
-        let confirmed = match answer {
-            Ok(answer) => answer.await == Ok(0),
-            Err(_) => false,
+        // A sheet on the popup, shown outside any GPUI update: the popup
+        // gives up the keyboard to it at once.
+        let text = &CLEAR_CONFIRMATION;
+        let texts = alert::Texts {
+            message: text.message,
+            comment: text.comment,
+            confirm: text.confirm,
+            cancel: text.cancel,
+            suppress: text.suppress,
         };
+        alert::confirm(view, &texts, move |confirmed, suppress| {
+            let _ = answer.try_send((confirmed, suppress));
+        });
+        let (confirmed, suppress) = answered.recv().await.unwrap_or((false, false));
         cx.update(|cx| {
             shell(cx).confirming = false;
             if confirmed {
-                let effects = shell(cx).app.confirmed(entry, false);
+                let effects = shell(cx).app.confirmed(entry, suppress);
                 perform(effects, cx);
             }
         });

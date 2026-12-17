@@ -206,7 +206,7 @@ id = "HEP-FOOT-001"
 title = "Footer: Clear (Clear all with shift), Preferences, About, Quit, with their shortcuts; clearing asks first"
 status = "partial"
 evidence = "hepatis-core footer::tests, app::tests"
-note = "The alert cannot yet be told not to ask again."
+note = "Built on a Mac in CI; not yet seen running. The alert is a sheet on the popup with its don't-ask-again box."
 
 [[feature]]
 id = "HEP-FOOT-002"
@@ -227,14 +227,14 @@ id = "HEP-SET-001"
 title = "Settings window with Maccy's panes and labels: General, Storage, Appearance, Ignore, Advanced; a change takes effect at once"
 status = "partial"
 evidence = "app settings.rs, hepatis-core app::tests::changed_settings_reach_the_history"
-note = "Built on a Mac in CI; not yet seen running. Panes are chosen from a row of segments, not a toolbar with icons. Missing: launch at login, updates, notifications and sounds, the screen to open on, reset position."
+note = "Built on a Mac in CI; not yet seen running. Panes are chosen from a row of segments, not a toolbar with icons; the menu icon is chosen by name, not by picture. No updates section: the App Store updates Hepatis."
 
 [[feature]]
 id = "HEP-IMG-001"
 title = "Images show as thumbnails in their rows: at most 340 points wide and the image height tall, 5 points above and below; PNG, JPEG, TIFF and HEIC"
 status = "partial"
 evidence = "hepatis-core thumbnail::tests; app images.rs, popup.rs"
-note = "Built on a Mac in CI; not yet seen running. The text in images is not recognised yet (OCR), so an image cannot be found by search."
+note = "Built on a Mac in CI; not yet seen running. The text in an image is read by Vision and becomes its title, so it can be searched for."
 
 [[feature]]
 id = "HEP-PREV-001"
@@ -246,17 +246,23 @@ note = "Built on a Mac in CI; not yet seen running. Its width cannot be dragged;
 [[feature]]
 id = "HEP-ICON-001"
 title = "Application icons in rows; a swatch beside hex colours"
-status = "todo"
+status = "partial"
+evidence = "hepatis-core color::tests; app popup.rs, images.rs"
+note = "Built on a Mac in CI; not yet seen running."
 
 [[feature]]
 id = "HEP-LOGIN-001"
 title = "Launch at login"
-status = "todo"
+status = "partial"
+evidence = "hepatis-macos system.rs; app settings.rs"
+note = "Built on a Mac in CI; not yet seen running. Through SMAppService, so only from the .app bundle."
 
 [[feature]]
 id = "HEP-SOUND-001"
-title = "Sounds on copy and on choose"
-status = "todo"
+title = "A notification and a sound on a new copy and on choosing an item, as System Settings allows"
+status = "partial"
+evidence = "hepatis-macos system.rs; app shell.rs"
+note = "Built on a Mac in CI; not yet seen running. Maccy's two sounds are its own; Hepatis plays the system's Pop and Tink."
 
 [[feature]]
 id = "HEP-L10N-001"

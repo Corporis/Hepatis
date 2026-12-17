@@ -157,3 +157,13 @@ pub fn front_window() -> Option<Rect> {
         None
     }
 }
+
+/// The screens' names, as System Settings shows them, in `screens` order.
+pub fn screen_names() -> Vec<String> {
+    let Some(marker) = MainThreadMarker::new() else { return Vec::new() };
+    NSScreen::screens(marker)
+        .to_vec()
+        .iter()
+        .map(|screen| screen.localizedName().to_string())
+        .collect()
+}

@@ -5,12 +5,15 @@
 //! Empty on any other system, so the workspace still builds and tests there.
 #![cfg(target_os = "macos")]
 
+pub mod alert;
 pub mod desktop;
 pub mod image;
 pub mod paste;
 pub mod pasteboard;
 pub mod status;
+pub mod system;
 pub mod text;
+pub mod vision;
 pub mod window;
 
 /// The bundle id; also written to the pasteboard as the source of a copy.

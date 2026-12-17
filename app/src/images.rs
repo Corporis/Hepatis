@@ -1,6 +1,7 @@
 //! The images of the history, read once and kept: a thumbnail for the row
 //! and the whole image for the preview. Reading happens off the main thread.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -56,6 +57,27 @@ impl Images {
             self.made_for = image_max_height;
         }
         self.pictures.retain(|id, _| exists(*id));
+    }
+}
+
+/// The apps' icons, by bundle id, made once each on first sight.
+#[derive(Default)]
+pub struct Icons {
+    cache: RefCell<HashMap<Option<String>, Option<Arc<Image>>>>,
+}
+
+impl Icons {
+    /// The icon of the app with this bundle id (none: the unknown app),
+    /// drawn for 16 points at twice the size.
+    pub fn get(&self, app: Option<&str>) -> Option<Arc<Image>> {
+        let key = app.map(str::to_string);
+        if let Some(icon) = self.cache.borrow().get(&key) {
+            return icon.clone();
+        }
+        let icon = hepatis_macos::image::app_icon(app, 32)
+            .map(|png| Arc::new(Image::from_bytes(ImageFormat::Png, png)));
+        self.cache.borrow_mut().insert(key, icon.clone());
+        icon
     }
 }
 

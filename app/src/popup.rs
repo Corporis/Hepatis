@@ -14,6 +14,7 @@ use gpui::{
     Stateful, StatefulInteractiveElement, Styled, StyledText, Subscription, UTF16Selection,
     UnderlineStyle, Window, canvas, div, img, prelude::FluentBuilder, px, svg,
 };
+use hepatis_core::color;
 use hepatis_core::footer::Entry;
 use hepatis_core::keys::{Key, Mods, row_shortcuts, visible_shortcut};
 use hepatis_core::layout::Rect;
@@ -133,6 +134,11 @@ impl Popup {
 
     pub fn focus_handle(&self) -> FocusHandle {
         self.focus.clone()
+    }
+
+    /// The window's NSView, for what AppKit does to it directly.
+    pub fn ns_view(&self) -> Option<NonNull<c_void>> {
+        self.view
     }
 
     /// Effects may close this window, so they wait until the event is over.
@@ -321,6 +327,7 @@ impl Render for Popup {
         let selection = app.selection();
         let held = app.mods();
         let leading = px(layout::row_leading_padding(settings) as f32);
+        let icons = settings.show_application_icons;
 
         // Everything is read out of the core first; the listeners below
         // need the context back.
@@ -332,6 +339,8 @@ impl Render for Popup {
             height: f64,
             shortcut: Option<String>,
             selected: bool,
+            icon: Option<Arc<gpui::Image>>,
+            swatch: Option<gpui::Hsla>,
         }
         let mut missing = Vec::new();
         let mut line = |row: &hepatis_core::history::Row<'_>| {
@@ -358,6 +367,18 @@ impl Render for Popup {
                 height: images::row_height(shell, row.item),
                 shortcut,
                 selected: selection == Some(target),
+                icon: settings
+                    .show_application_icons
+                    .then(|| shell.icons.get(row.item.icon_app()))
+                    .flatten(),
+                swatch: settings
+                    .show_hex_color_swatch
+                    .then(|| color::hex(&row.item.title))
+                    .flatten()
+                    .map(|[r, g, b, a]| {
+                        let c = |v: u8| v as f32 / 255.0;
+                        gpui::Rgba { r: c(r), g: c(g), b: c(b), a: c(a) }.into()
+                    }),
             }
         };
         let pinned: Vec<Line> = app.history.pinned_rows().iter().map(&mut line).collect();
@@ -386,18 +407,32 @@ impl Render for Popup {
                         RowImage::Loading => div().flex_1(),
                         RowImage::Title => div().flex_1().min_w_0().truncate().child(line.title),
                     };
-                    let row = self
-                        .row(line.target, line.selected, &theme, shell)
-                        .h(px(line.height as f32))
-                        .pl(leading)
-                        .child(content)
-                        .children(line.shortcut.map(|shortcut| {
-                            div()
-                                .flex_none()
-                                .text_color(shortcut_color)
-                                .opacity(layout::SHORTCUT_OPACITY as f32)
-                                .child(shortcut)
-                        }));
+                    let icon_side = px(layout::APP_ICON_SIZE as f32);
+                    let swatch_side = px(layout::SWATCH_SIZE as f32);
+                    let row =
+                        self.row(line.target, line.selected, &theme, shell)
+                            .h(px(line.height as f32))
+                            .pl(if icons { px(layout::APP_ICON_LEADING as f32) } else { leading })
+                            .when(icons, |row| {
+                                row.child(
+                                    div()
+                                        .flex_none()
+                                        .size(icon_side)
+                                        .mr(leading)
+                                        .children(line.icon.map(|icon| img(icon).size(icon_side))),
+                                )
+                            })
+                            .children(line.swatch.map(|color| {
+                                div().flex_none().size(swatch_side).mr(px(5.0)).bg(color)
+                            }))
+                            .child(content)
+                            .children(line.shortcut.map(|shortcut| {
+                                div()
+                                    .flex_none()
+                                    .text_color(shortcut_color)
+                                    .opacity(layout::SHORTCUT_OPACITY as f32)
+                                    .child(shortcut)
+                            }));
                     rows.push(row);
                 }
             };

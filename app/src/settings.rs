@@ -10,9 +10,9 @@ use gpui::{
 use hepatis_core::keys::{ItemAction, Key, Mods, Shortcut};
 use hepatis_core::pasteboard as pb;
 use hepatis_core::settings::{
-    HighlightMatch, PinTo, PopupPosition, SearchMode, SearchVisibility, Settings, SortBy,
+    HighlightMatch, MenuIcon, PinTo, PopupPosition, SearchMode, SearchVisibility, Settings, SortBy,
 };
-use hepatis_macos::desktop;
+use hepatis_macos::{desktop, system};
 
 use crate::field::TextField;
 use crate::hotkey::{key_of, mods_of};
@@ -187,44 +187,24 @@ impl SettingsView {
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let mark = div()
-            .size(px(14.0))
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .rounded(px(3.5))
-            .border_1()
-            .border_color(theme.border)
-            .text_size(px(10.0))
-            .map(|mark| {
-                if on {
-                    mark.bg(theme.accent).text_color(theme.on_accent).child("✓")
-                } else {
-                    mark.bg(theme.control)
-                }
-            });
-        div()
-            .id(id)
-            .flex()
-            .items_center()
-            .gap_2()
-            .child(mark)
-            .child(label)
+        check(id, label, on, theme)
             .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| Self::set(cx, toggle)))
     }
 
     /// A pop-up button: the choice made, and on a click the choices.
-    fn picker<T: Copy + PartialEq + 'static>(
+    fn picker<T: Copy + PartialEq + 'static, L: AsRef<str>>(
         &self,
         id: &'static str,
-        options: &[(T, &'static str)],
+        options: &[(T, L)],
         current: T,
         set: fn(&mut Settings, T),
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> Div {
-        let label = options.iter().find(|(value, _)| *value == current).map_or("", |(_, l)| l);
+        let label = options
+            .iter()
+            .find(|(value, _)| *value == current)
+            .map_or(String::new(), |(_, l)| l.as_ref().to_string());
         let button = Self::button(id, theme)
             .gap_2()
             .child(label)
@@ -246,7 +226,7 @@ impl SettingsView {
                     .rounded(px(4.0))
                     .hover(|choice| choice.bg(theme.accent).text_color(theme.on_accent))
                     .child(div().w(px(12.0)).child(if value == current { "✓" } else { "" }))
-                    .child(*label)
+                    .child(label.as_ref().to_string())
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.open_picker = None;
                         Self::set(cx, |settings| set(settings, value));
@@ -388,7 +368,24 @@ impl SettingsView {
             (SearchMode::Regexp, "Regular expressions"),
             (SearchMode::Mixed, "Mixed"),
         ];
+        // Whether Hepatis opens at login is the system's to remember.
+        let launch = check("launch", "Launch at login", system::launches_at_login(), theme)
+            .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
+                let on = !system::launches_at_login();
+                if let Err(error) = system::set_launch_at_login(on) {
+                    eprintln!("hepatis: cannot change launch at login: {error}");
+                }
+                cx.notify();
+            }));
+        let notifications = div()
+            .id("notifications")
+            .text_color(theme.accent)
+            .cursor_pointer()
+            .child("Notifications and Sounds")
+            .on_click(|_, _, _| system::open_url(&system::notification_settings_url()));
         pane()
+            .child(row("", launch))
+            .child(separator_line(theme))
             .child(row(
                 "Open:",
                 self.recorder(Recorder::Open, "open", settings.popup_shortcut, theme, cx),
@@ -440,6 +437,8 @@ impl SettingsView {
                     ))
                     .child(note(modifiers, theme)),
             ))
+            .child(separator_line(theme))
+            .child(row("", notifications))
     }
 
     fn storage(&self, settings: &Settings, theme: &Theme, cx: &mut Context<Self>) -> Div {
@@ -537,10 +536,43 @@ impl SettingsView {
             (SearchVisibility::DuringSearch, "During search"),
         ];
         let check = Self::checkbox;
+        // With more than one screen, the centre and the last position are
+        // on a screen of the user's choosing.
+        let names = desktop::screen_names();
+        let on_a_screen = names.len() > 1
+            && matches!(
+                settings.popup_position,
+                PopupPosition::Center | PopupPosition::LastPosition
+            );
+        let screens: Vec<(usize, String)> = std::iter::once((0, "Active screen".to_string()))
+            .chain(names.into_iter().enumerate().map(|(i, name)| (i + 1, name)))
+            .collect();
+        let can_reset = settings.popup_position == PopupPosition::LastPosition
+            && settings.window_position != Settings::default().window_position;
+        const MENU_ICONS: [(MenuIcon, &str); 4] = [
+            (MenuIcon::Hepatis, "Hepatis"),
+            (MenuIcon::Clipboard, "Clipboard"),
+            (MenuIcon::Scissors, "Scissors"),
+            (MenuIcon::Paperclip, "Paperclip"),
+        ];
         pane()
             .child(row(
                 "Popup at:",
-                self.picker("popup-at", &POSITIONS, settings.popup_position, |s, v| s.popup_position = v, theme, cx),
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(self.picker("popup-at", &POSITIONS, settings.popup_position, |s, v| s.popup_position = v, theme, cx))
+                    .children(on_a_screen.then(|| {
+                        self.picker("popup-screen", &screens, settings.popup_screen, |s, v| s.popup_screen = v, theme, cx)
+                    }))
+                    .children(can_reset.then(|| {
+                        Self::button("reset-position", theme)
+                            .child("↺")
+                            .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
+                                Self::set(cx, |s| s.window_position = Settings::default().window_position)
+                            }))
+                    })),
             ))
             .child(row(
                 "Pin to:",
@@ -566,7 +598,16 @@ impl SettingsView {
                     .gap_1()
                     .child(check("auto-preview", "Open Preview automatically", settings.open_preview_automatically, |s| s.open_preview_automatically = !s.open_preview_automatically, theme, cx))
                     .child(check("symbols", "Show special symbols", settings.show_special_symbols, |s| s.show_special_symbols = !s.show_special_symbols, theme, cx))
-                    .child(check("menu-icon", "Show menu icon", settings.show_in_status_bar, |s| s.show_in_status_bar = !s.show_in_status_bar, theme, cx))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(check("menu-icon", "Show menu icon", settings.show_in_status_bar, |s| s.show_in_status_bar = !s.show_in_status_bar, theme, cx))
+                            .when(settings.show_in_status_bar, |line| {
+                                line.child(self.picker("menu-icon-kind", &MENU_ICONS, settings.menu_icon, |s, v| s.menu_icon = v, theme, cx))
+                            }),
+                    )
                     .child(check("recent", "Show recent copy next to menu icon", settings.show_recent_copy_in_menu_bar, |s| s.show_recent_copy_in_menu_bar = !s.show_recent_copy_in_menu_bar, theme, cx))
                     .child(
                         div()
@@ -677,6 +718,33 @@ impl SettingsView {
             .child(Self::checkbox("clear-clipboard", "Clear the system clipboard too", settings.clear_system_clipboard, |s| s.clear_system_clipboard = !s.clear_system_clipboard, theme, cx))
             .child(note("When enabled, clearing the history would also clear the current system clipboard.", theme))
     }
+}
+
+/// A checkbox and its label, without what a click does.
+fn check(id: &'static str, label: &'static str, on: bool, theme: &Theme) -> Stateful<Div> {
+    let mark = div()
+        .size(px(14.0))
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .rounded(px(3.5))
+        .border_1()
+        .border_color(theme.border)
+        .text_size(px(10.0))
+        .map(|mark| {
+            if on {
+                mark.bg(theme.accent).text_color(theme.on_accent).child("✓")
+            } else {
+                mark.bg(theme.control)
+            }
+        });
+    div().id(id).flex().items_center().gap_2().child(mark).child(label)
+}
+
+/// The line between groups of a pane, as Maccy's sections have.
+fn separator_line(theme: &Theme) -> Div {
+    div().h(px(1.0)).w_full().bg(theme.border)
 }
 
 fn pane() -> Div {

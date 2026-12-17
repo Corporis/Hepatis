@@ -50,6 +50,9 @@ impl Metrics {
     }
 }
 
+/// The space left of a row's app icon.
+pub const APP_ICON_LEADING: f64 = 4.0;
+
 /// Space before a row's title: less when an app icon stands there.
 pub fn row_leading_padding(settings: &Settings) -> f64 {
     if settings.show_application_icons { 5.0 } else { 10.0 }

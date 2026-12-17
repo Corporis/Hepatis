@@ -65,7 +65,7 @@ pub fn set(item: NonNull<c_void>, icon: MenuIcon, disabled: bool) {
     // an NSCellImagePosition (2: image left of the title).
     unsafe {
         let _: () = msg_send![button, setImage: &*image];
-        let _: () = msg_send![button, setImagePosition: 2isize];
+        let _: () = msg_send![button, setImagePosition: 2usize];
         let _: () = msg_send![button, setAppearsDisabled: disabled];
     }
 }
