@@ -1,6 +1,6 @@
-# One job: the same gate a commit passes locally. hepatis-core has no
-# platform API, so Linux can run all of it; the macOS crates are checked
-# on a Mac before a push.
+# Two jobs. Linux runs the gate a commit passes locally: hepatis-core has no
+# platform API, so all of its logic is tested there. A Mac builds the app,
+# which is the only place the AppKit and GPUI code compiles and links.
 name: CI
 
 on:
@@ -22,3 +22,15 @@ jobs:
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
       - run: python3 scripts/check.py
+
+  macos:
+    name: macos
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - run: python3 scripts/check.py
+      - run: cargo build -p hepatis

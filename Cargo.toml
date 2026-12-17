@@ -4,7 +4,7 @@
 # it may be useful later".
 [workspace]
 resolver = "3"
-members = ["crates/hepatis-core"]
+members = ["crates/hepatis-core", "crates/hepatis-macos", "app"]
 
 [workspace.package]
 version = "0.1.0"
@@ -14,8 +14,12 @@ license = "MIT"
 
 [workspace.dependencies]
 hepatis-core = { path = "crates/hepatis-core" }
+hepatis-macos = { path = "crates/hepatis-macos" }
+# The same GPUI tag as Cordis and Oculi.
+gpui = { git = "https://github.com/zed-industries/zed", tag = "v1.32.0", default-features = false }
+gpui_platform = { git = "https://github.com/zed-industries/zed", tag = "v1.32.0" }
 regex = "1"
-rusqlite = { version = "0.37", features = ["bundled"] }
+rusqlite = "0.37"
 serde = { version = "1", features = ["derive"] }
 sha2 = "0.10"
 thiserror = "2"

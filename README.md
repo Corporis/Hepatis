@@ -6,35 +6,41 @@ Hepatis lives in the menu bar and keeps what you copy: text, rich text, images
 and files. Press **⇧⌘C**, type to search, press Enter to copy an item back or
 ⌥Enter to paste it. Copies marked as passwords are never recorded.
 
-Behaviour follows [Maccy](https://github.com/p0deje/Maccy) 2.8, without
-Shortcuts. Hepatis is a native rewrite in Rust and [GPUI](https://www.gpui.rs),
-drawn in the Corporis design language shared with
+Behaviour and look follow [Maccy](https://github.com/p0deje/Maccy) 2.8,
+without Shortcuts: the same popup, the same keys. Hepatis is a native rewrite
+in Rust and [GPUI](https://www.gpui.rs), beside
 [Cordis](https://github.com/Corporis/Cordis),
 [Nervi](https://github.com/Corporis/Nervi) and
 [Oculi](https://github.com/Corporis/Oculi).
 
 ## Status
 
-Milestone 0, technical validation. There is no app yet: the repository holds
-the workspace, the commit gate and the first piece of `hepatis-core`.
+Early. The logic is written and tested: what is recorded, deduplication,
+search, pins, every key of the popup. The app builds on a Mac and has not
+been used yet; [`spec/unresolved.md`](spec/unresolved.md) lists what that
+first run has to show, and [`spec/features.toml`](spec/features.toml) what
+is still missing (settings window, thumbnails, preview).
 
 ## Build
 
 ```bash
 python3 scripts/check.py               # fmt, clippy -D warnings, tests, crate boundaries
 git config core.hooksPath .githooks    # run it before every commit
+cargo run -p hepatis                   # on a Mac
 ```
+
+The history and `settings.toml` are in
+`~/Library/Application Support/dev.corporis.hepatis`.
 
 ## Layout
 
 ```text
-crates/hepatis-core   history logic; no platform API, no UI toolkit
-spec/                 feature IDs, open questions, licences
-scripts/check.py      the gate every commit passes
+crates/hepatis-core    what is recorded, search, pins, what each key does
+crates/hepatis-macos   AppKit through objc2: pasteboard, paste key, screens
+app/                   the GPUI popup, the menu bar icon, the shortcut
+spec/                  feature IDs, open questions, licences
+scripts/check.py       the gate every commit passes
 ```
-
-`crates/hepatis-macos` (AppKit through objc2) and `app/` (the GPUI app) appear
-when they have work.
 
 ## Roadmap
 

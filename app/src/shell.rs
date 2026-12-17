@@ -1,0 +1,440 @@
+//! The running app: the menu bar icon, the system-wide shortcut, the watch
+//! on the pasteboard, and the hands that carry out what the core decides.
+
+use std::path::PathBuf;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
+use gpui::{
+    ActivationPolicy, App, AppContext, Bounds, Global, PromptLevel, WindowBackgroundAppearance,
+    WindowBounds, WindowHandle, WindowKind, WindowOptions, point, px, size,
+};
+use hepatis_core::capture::{self, Decision};
+use hepatis_core::footer::{CLEAR_CONFIRMATION, Entry};
+use hepatis_core::item::Reading;
+use hepatis_core::layout::{self, Metrics, Rect, Size, Surroundings};
+use hepatis_core::pasteboard as pb;
+use hepatis_core::settings::PopupPosition;
+use hepatis_core::{Effect, History, Settings, Store};
+use hepatis_macos::{desktop, paste, pasteboard, text};
+use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
+
+use crate::hotkey;
+use crate::popup::{self, Popup};
+
+const ABOUT_URL: &str = "https://github.com/Corporis/hepatis";
+
+enum Command {
+    Hotkey,
+    TrayClick,
+}
+
+pub struct Shell {
+    pub app: hepatis_core::App,
+    pub metrics: Metrics,
+    pub accent: Option<(f32, f32, f32)>,
+    popup: Option<WindowHandle<Popup>>,
+    /// The clear alert is up; the popup stays although it lost the keyboard.
+    pub confirming: bool,
+    settings_path: PathBuf,
+    change_count: i64,
+    tray: TrayIcon,
+    _hotkeys: Option<GlobalHotKeyManager>,
+}
+impl Global for Shell {}
+
+fn shell(cx: &mut App) -> &mut Shell {
+    cx.global_mut::<Shell>()
+}
+
+/// `~/Library/Application Support/dev.corporis.hepatis`.
+fn data_dir() -> PathBuf {
+    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    home.join("Library/Application Support").join(hepatis_macos::BUNDLE_ID)
+}
+
+fn now_ms() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
+}
+
+pub fn run() {
+    let dir = data_dir();
+    if let Err(error) = std::fs::create_dir_all(&dir) {
+        eprintln!("hepatis: cannot create {}: {error}", dir.display());
+        std::process::exit(1);
+    }
+    let settings_path = dir.join("settings.toml");
+    let mut settings = std::fs::read_to_string(&settings_path)
+        .ok()
+        .and_then(|text| {
+            Settings::from_toml(&text)
+                .inspect_err(|error| eprintln!("hepatis: settings.toml ignored: {error}"))
+                .ok()
+        })
+        .unwrap_or_default();
+    settings.clamp();
+    let history =
+        Store::open(&dir.join("history.db")).and_then(|store| History::load(store, &mut settings));
+    let history = match history {
+        Ok(history) => history,
+        Err(error) => {
+            eprintln!("hepatis: cannot open the history: {error}");
+            std::process::exit(1);
+        }
+    };
+    // Which free key a new pin gets is left to chance, as in Maccy.
+    let pick = Box::new(|n: usize| now_ms() as usize % n.max(1));
+    let app = hepatis_core::App::new(history, settings, pick);
+
+    let (commands, receiver) = async_channel::unbounded();
+    gpui_platform::application().with_assets(popup::Assets).run(move |cx| {
+        cx.set_activation_policy(ActivationPolicy::Accessory);
+        let tray = match tray(commands.clone()) {
+            Ok(tray) => tray,
+            Err(error) => {
+                eprintln!("hepatis: cannot add the menu bar icon: {error}");
+                cx.quit();
+                return;
+            }
+        };
+        let hotkeys = register_hotkey(&app.settings, commands.clone());
+        cx.set_global(Shell {
+            app,
+            metrics: Metrics::for_macos(desktop::os_major()),
+            accent: desktop::accent(),
+            popup: None,
+            confirming: false,
+            settings_path,
+            // What is on the pasteboard at launch is not recorded.
+            change_count: pasteboard::change_count(),
+            tray,
+            _hotkeys: hotkeys,
+        });
+        update_tray(cx);
+
+        cx.spawn(async move |cx| {
+            while let Ok(command) = receiver.recv().await {
+                cx.update(|cx| {
+                    let effects = match command {
+                        Command::Hotkey => hotkey_pressed(cx),
+                        Command::TrayClick => shell(cx).app.status_item_clicked(desktop::mods()),
+                    };
+                    perform(effects, cx);
+                });
+            }
+        })
+        .detach();
+
+        cx.spawn(async move |cx| {
+            loop {
+                let interval = cx.update(|cx| shell(cx).app.settings.clipboard_check_interval);
+                cx.background_executor().timer(Duration::from_secs_f64(interval)).await;
+                cx.update(poll);
+            }
+        })
+        .detach();
+    });
+}
+
+/// With the popup open the shortcut is one more key of the popup: it
+/// closes, or cycles while its modifiers are still held.
+fn hotkey_pressed(cx: &mut App) -> Vec<Effect> {
+    let shell = shell(cx);
+    if shell.popup.is_none() {
+        return shell.app.hotkey_pressed();
+    }
+    let shortcut = shell.app.settings.popup_shortcut;
+    shell.app.key_down(shortcut.key, shortcut.mods).unwrap_or_default()
+}
+
+fn register_hotkey(
+    settings: &Settings,
+    commands: async_channel::Sender<Command>,
+) -> Option<GlobalHotKeyManager> {
+    let manager = GlobalHotKeyManager::new()
+        .inspect_err(|error| eprintln!("hepatis: no system-wide shortcut: {error}"))
+        .ok()?;
+    let Some(key) = hotkey::global(settings.popup_shortcut) else {
+        eprintln!("hepatis: {} cannot be a system-wide shortcut", settings.popup_shortcut);
+        return Some(manager);
+    };
+    if let Err(error) = manager.register(key) {
+        eprintln!("hepatis: cannot register {}: {error}", settings.popup_shortcut);
+    }
+    let id = key.id();
+    GlobalHotKeyEvent::set_event_handler(Some(move |event: GlobalHotKeyEvent| {
+        if event.id() == id && event.state() == HotKeyState::Pressed {
+            let _ = commands.try_send(Command::Hotkey);
+        }
+    }));
+    Some(manager)
+}
+
+fn tray(commands: async_channel::Sender<Command>) -> Result<TrayIcon, Box<dyn std::error::Error>> {
+    TrayIconEvent::set_event_handler(Some(move |event: TrayIconEvent| {
+        if let TrayIconEvent::Click {
+            button: MouseButton::Left,
+            button_state: MouseButtonState::Up,
+            ..
+        } = event
+        {
+            let _ = commands.try_send(Command::TrayClick);
+        }
+    }));
+    Ok(TrayIconBuilder::new().with_icon_templated(tray_icon()?).with_tooltip("Hepatis").build()?)
+}
+
+/// A clipboard drawn here, one colour for the menu bar to tint: a board
+/// with a clip at its top.
+fn tray_icon() -> Result<Icon, tray_icon::BadIcon> {
+    const SIZE: u32 = 44;
+    let inside =
+        |x: u32, y: u32, r: (u32, u32, u32, u32)| x >= r.0 && x < r.2 && y >= r.1 && y < r.3;
+    let mut rgba = Vec::with_capacity((SIZE * SIZE * 4) as usize);
+    for y in 0..SIZE {
+        for x in 0..SIZE {
+            let board = inside(x, y, (9, 8, 35, 41)) && !inside(x, y, (12, 11, 32, 38));
+            let clip = inside(x, y, (16, 4, 28, 13));
+            let lines = [18, 24, 30].iter().any(|top| inside(x, y, (16, *top, 28, top + 2)));
+            rgba.extend([0, 0, 0, if board || clip || lines { 255 } else { 0 }]);
+        }
+    }
+    Icon::from_rgba(rgba, SIZE, SIZE)
+}
+
+/// The icon dims while recording is off; the latest copy can stand beside it.
+fn update_tray(cx: &mut App) {
+    let shell = shell(cx);
+    let settings = &shell.app.settings;
+    let title = settings.show_recent_copy_in_menu_bar.then(|| shell.app.history.menu_bar_text());
+    shell.tray.set_title(title.filter(|title| !title.is_empty()));
+    let _ = shell.tray.set_visible(settings.show_in_status_bar);
+}
+
+/// Looks for a new copy. macOS has no notification for it.
+fn poll(cx: &mut App) {
+    let count = pasteboard::change_count();
+    let shell = shell(cx);
+    if count == shell.change_count {
+        return;
+    }
+    shell.change_count = count;
+    let snapshot = pasteboard::snapshot(desktop::front_app());
+    let was_paused = shell.app.settings.ignore_events;
+    if let Decision::Read(wanted) = capture::decide(&snapshot, &mut shell.app.settings) {
+        let data = pasteboard::read(&wanted);
+        if !data.is_empty() {
+            // Rich text is turned into plain only when it has to title the item.
+            let has_text = data.iter().any(|d| d.kind == pb::STRING);
+            let plain = |kind: &str, read: fn(&[u8]) -> Option<String>| {
+                (!has_text)
+                    .then(|| data.iter().find(|d| d.kind == kind))
+                    .flatten()
+                    .and_then(|d| read(&d.bytes))
+            };
+            let (rtf, html) = (plain(pb::RTF, text::of_rtf), plain(pb::HTML, text::of_html));
+            let reading =
+                Reading { data: &data, rtf_text: rtf.as_deref(), html_text: html.as_deref() };
+            if let Err(Effect::Failed(error)) =
+                shell.app.copied(&reading, snapshot.source_app, count, now_ms())
+            {
+                eprintln!("hepatis: {error}");
+            }
+        }
+    }
+    if was_paused != shell.app.settings.ignore_events {
+        save_settings(cx);
+    }
+    update_tray(cx);
+    refresh(cx);
+}
+
+fn save_settings(cx: &mut App) {
+    let shell = shell(cx);
+    if let Err(error) = std::fs::write(&shell.settings_path, shell.app.settings.to_toml()) {
+        eprintln!("hepatis: cannot save the settings: {error}");
+    }
+}
+
+/// Redraws the popup and makes it as tall as its list.
+fn refresh(cx: &mut App) {
+    if let Some(popup) = shell(cx).popup {
+        let _ = popup.update(cx, |popup, window, cx| {
+            popup.fit(window, cx);
+            cx.notify();
+        });
+    }
+}
+
+/// Carries out what the core asked for, in order.
+pub fn perform(effects: Vec<Effect>, cx: &mut App) {
+    for effect in effects {
+        match effect {
+            Effect::Open(position) => open(position, cx),
+            Effect::Close => close(cx),
+            Effect::Write { id, remove_formatting } => {
+                match shell(cx).app.history.data_to_write(id, remove_formatting) {
+                    Ok(data) => pasteboard::write(&data),
+                    Err(error) => eprintln!("hepatis: {error}"),
+                }
+            }
+            Effect::WriteText(text) => pasteboard::write_text(&text),
+            Effect::Paste => press_paste(cx),
+            Effect::ClearPasteboard => pasteboard::clear(),
+            Effect::Confirm(entry) => confirm(entry, cx),
+            Effect::OpenPreferences => {
+                // Until the settings window exists, the file itself.
+                close(cx);
+                save_settings(cx);
+                let path = shell(cx).settings_path.clone();
+                let _ = std::process::Command::new("open").arg("-t").arg(path).spawn();
+            }
+            Effect::OpenAbout => {
+                close(cx);
+                cx.open_url(ABOUT_URL);
+            }
+            Effect::Quit => {
+                let last = shell(cx).app.quitting();
+                if last.contains(&Effect::ClearPasteboard) {
+                    pasteboard::clear();
+                }
+                save_settings(cx);
+                cx.quit();
+            }
+            Effect::ScrollTo(id) => {
+                if let Some(popup) = shell(cx).popup {
+                    let _ = popup.update(cx, |popup, _, cx| popup.scroll_to(id, cx));
+                }
+            }
+            Effect::SaveSettings => save_settings(cx),
+            Effect::Failed(error) => eprintln!("hepatis: {error}"),
+        }
+    }
+    update_tray(cx);
+    refresh(cx);
+}
+
+/// ⌘V goes to the app in front once the popup has let go of the keyboard.
+fn press_paste(cx: &mut App) {
+    if !paste::is_trusted() {
+        paste::ask_to_be_trusted();
+        return;
+    }
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(Duration::from_millis(50)).await;
+        paste::press();
+    })
+    .detach();
+}
+
+fn confirm(entry: Entry, cx: &mut App) {
+    let Some(popup) = shell(cx).popup else {
+        // Asked from nowhere to show the alert on: nothing is cleared.
+        return;
+    };
+    shell(cx).confirming = true;
+    let text = &CLEAR_CONFIRMATION;
+    let answer = popup.update(cx, |_, window, cx| {
+        window.prompt(
+            PromptLevel::Warning,
+            text.message,
+            Some(text.comment),
+            &[text.confirm, text.cancel],
+            cx,
+        )
+    });
+    cx.spawn(async move |cx| {
+        let confirmed = match answer {
+            Ok(answer) => answer.await == Ok(0),
+            Err(_) => false,
+        };
+        cx.update(|cx| {
+            shell(cx).confirming = false;
+            if confirmed {
+                let effects = shell(cx).app.confirmed(entry, false);
+                perform(effects, cx);
+            }
+        });
+    })
+    .detach();
+}
+
+fn open(position: PopupPosition, cx: &mut App) {
+    if shell(cx).popup.is_some() {
+        return;
+    }
+    let screens = desktop::screens();
+    let Some(main) = screens.first() else { return };
+    let main_height = main.frame.height;
+    let mouse = desktop::pointer();
+    let under_mouse = screens.iter().find(|screen| screen.frame.contains(mouse));
+    let shell_ref = shell(cx);
+    let settings = &shell_ref.app.settings;
+    // Screen 0 is "the active one"; the others count from 1.
+    let chosen = match settings.popup_screen {
+        0 => under_mouse.or(Some(main)),
+        n => screens.get(n - 1).or(Some(main)),
+    };
+    let around = Surroundings {
+        mouse,
+        mouse_screen: under_mouse.map(|screen| screen.visible),
+        popup_screen: chosen.map(|screen| screen.visible),
+        // Needs the Accessibility API to ask another app for its window.
+        front_window: None,
+        // The click was on the icon, so the pointer says where it is.
+        status_item: under_mouse.map(|screen| {
+            let bar = screen.frame.max_y() - screen.visible.max_y();
+            (Rect::new(mouse.x - 12.0, screen.visible.max_y(), 24.0, bar), screen.visible)
+        }),
+    };
+    let size_pt = Size {
+        width: settings.window_size.0,
+        height: popup::height(&shell_ref.app, shell_ref.metrics),
+    };
+    let origin = layout::origin(position, size_pt, &around, settings);
+    // GPUI counts down from the top of the main screen.
+    let bounds = Bounds {
+        origin: point(px(origin.x as f32), px((main_height - origin.y - size_pt.height) as f32)),
+        size: size(px(size_pt.width as f32), px(size_pt.height as f32)),
+    };
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        titlebar: None,
+        focus: true,
+        show: true,
+        // A panel that takes the keyboard without activating Hepatis, so
+        // the app in front stays in front and gets the paste.
+        kind: WindowKind::PopUp,
+        is_movable: true,
+        is_resizable: false,
+        is_minimizable: false,
+        window_background: WindowBackgroundAppearance::Blurred,
+        ..Default::default()
+    };
+    let opened = cx.open_window(options, |window, cx| {
+        let view = cx.new(|cx| Popup::new(window, cx));
+        window.focus(&view.read(cx).focus_handle(), cx);
+        view
+    });
+    match opened {
+        Ok(handle) => {
+            let shell = shell(cx);
+            shell.popup = Some(handle);
+            shell.accent = desktop::accent();
+            let mut effects = shell.app.opened();
+            // The shortcut's modifiers may be up already; then the next
+            // press closes rather than cycles.
+            effects.extend(shell.app.mods_changed(desktop::mods()));
+            perform(effects, cx);
+        }
+        Err(error) => eprintln!("hepatis: cannot open the popup: {error}"),
+    }
+}
+
+pub fn close(cx: &mut App) {
+    let shell = shell(cx);
+    let Some(popup) = shell.popup.take() else { return };
+    shell.app.closed();
+    shell.confirming = false;
+    let _ = popup.update(cx, |_, window, _| window.remove_window());
+}

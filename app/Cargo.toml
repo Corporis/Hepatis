@@ -1,0 +1,24 @@
+[package]
+name = "hepatis"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Hepatis: the menu bar app and its popup."
+
+[[bin]]
+name = "hepatis"
+path = "src/main.rs"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+hepatis-core = { workspace = true }
+hepatis-macos = { workspace = true }
+gpui = { workspace = true }
+# Shaders are compiled when the app starts, so the build needs no Metal toolchain.
+gpui_platform = { workspace = true, features = ["font-kit", "runtime_shaders"] }
+async-channel = "2.5"
+global-hotkey = "0.11"
+tray-icon = "0.28"
+
+[lints]
+workspace = true
