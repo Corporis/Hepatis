@@ -104,3 +104,56 @@ pub fn date_time(unix_ms: i64) -> String {
     formatter.setTimeStyle(NSDateFormatterStyle::ShortStyle);
     formatter.stringFromDate(&date).to_string()
 }
+
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    fn CGWindowListCopyWindowInfo(option: u32, relative_to: u32) -> *mut objc2::runtime::AnyObject;
+}
+
+/// The frame of the front app's frontmost window on screen, as Maccy finds
+/// it: the first of that app's windows in the window list, front to back.
+/// Needs no permission; the frame is all it reads.
+pub fn front_window() -> Option<Rect> {
+    use objc2::runtime::AnyObject;
+    let app = NSWorkspace::sharedWorkspace().frontmostApplication()?;
+    // SAFETY: `processIdentifier` takes nothing and returns a pid_t.
+    let pid: i32 = unsafe { msg_send![&*app, processIdentifier] };
+    let main_height = screens().first()?.frame.height;
+    // kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements.
+    const OPTIONS: u32 = (1 << 0) | (1 << 4);
+    // SAFETY: CGWindowListCopyWindowInfo returns a +1 CFArray of
+    // CFDictionaries (or NULL), toll-free bridged to NSArray/NSDictionary;
+    // `from_raw` takes that reference over and releases it. Each value is
+    // checked for nil before use; numbers answer `doubleValue`/`intValue`.
+    unsafe {
+        let list: Retained<AnyObject> = Retained::from_raw(CGWindowListCopyWindowInfo(OPTIONS, 0))?;
+        let count: usize = msg_send![&*list, count];
+        let key = |name: &str| NSString::from_str(name);
+        for i in 0..count {
+            let info: *mut AnyObject = msg_send![&*list, objectAtIndex: i];
+            let owner: *mut AnyObject = msg_send![info, objectForKey: &*key("kCGWindowOwnerPID")];
+            if owner.is_null() {
+                continue;
+            }
+            let owner: i32 = msg_send![owner, intValue];
+            if owner != pid {
+                continue;
+            }
+            let bounds: *mut AnyObject = msg_send![info, objectForKey: &*key("kCGWindowBounds")];
+            if bounds.is_null() {
+                return None;
+            }
+            let mut v = [0.0f64; 4];
+            for (slot, name) in v.iter_mut().zip(["X", "Y", "Width", "Height"]) {
+                let n: *mut AnyObject = msg_send![bounds, objectForKey: &*key(name)];
+                if n.is_null() {
+                    return None;
+                }
+                *slot = msg_send![n, doubleValue];
+            }
+            // Window bounds count down from the main screen's top.
+            return Some(Rect::new(v[0], main_height - v[1] - v[3], v[2], v[3]));
+        }
+        None
+    }
+}

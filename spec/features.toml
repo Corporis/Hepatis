@@ -129,7 +129,7 @@ id = "HEP-POPUP-002"
 title = "The popup opens at the cursor, the menu bar icon, the screen centre or where it last was"
 status = "partial"
 evidence = "hepatis-core layout::tests"
-note = "Window centre falls back to the cursor: it needs the Accessibility API."
+note = "Built on a Mac in CI; not yet seen running. The front window is found in the window list, as Maccy does; the menu bar icon's own frame anchors the popup."
 
 [[feature]]
 id = "HEP-POPUP-003"
@@ -220,7 +220,7 @@ id = "HEP-MENU-001"
 title = "Menu bar icon: click toggles the popup, opt-click pauses, opt-shift-click pauses for one copy; the latest copy can show beside it"
 status = "partial"
 evidence = "hepatis-core app::tests, app shell.rs"
-note = "Placeholder icon; it does not dim while paused."
+note = "Built on a Mac in CI; not yet seen running. Hepatis's icon is the logo's outline; the other three are SF Symbols."
 
 [[feature]]
 id = "HEP-SET-001"

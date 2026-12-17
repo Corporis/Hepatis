@@ -20,8 +20,6 @@ is an assumption the code makes.
   memory once read, the whole image too, for the preview.
 - **The clear alert** is GPUI's prompt on the popup. Assumed: it shows over a
   non-activating panel. It has no "Don't ask again" box.
-- **Menu bar icon position.** The popup opens under the pointer's x, just
-  below the menu bar, not from the icon's own frame.
 - **Settings window.** Hepatis is an accessory app; assumed that
   `activate` brings its settings window to the front and gives it the
   keyboard, that the pop-up menus draw over the rows below them, and that
@@ -31,13 +29,13 @@ is an assumption the code makes.
 
 ## To decide
 
-- **Sandbox.** Recommended on: Maccy is sandboxed and still pastes. It moves
-  the data directory into the container and makes picking an app outside
-  /Applications go through an open panel.
-- **Updates.** Sparkle 2, as Maccy does (an appcast to host, an EdDSA key to
-  keep), or Homebrew only, as Nervi does (then "check for updates" goes).
-- **Icons.** The menu bar icon is a placeholder drawn in code; there is no
-  app icon. Who draws them, and when.
+- **Sandbox: decided, on.** Hepatis goes to the Mac App Store, so it is
+  sandboxed (`bundle/Hepatis.entitlements`), as Maccy is. Its data lives in
+  the container; an app for the ignore list is picked through an open panel.
+- **Updates: decided, the App Store's.** No Sparkle and no "check for
+  updates" in General.
+- **Icons: decided.** The app icon and the menu bar icon come from the
+  Hepatis logo (`assets/`).
 - **Import from Maccy.** Not planned; Maccy has no such feature.
 - **Branches.** Cordis and Oculi commit to `dev` and release from `master`.
   This repository has `main` only, so far.

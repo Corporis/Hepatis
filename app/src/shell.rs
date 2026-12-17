@@ -1,7 +1,9 @@
 //! The running app: the menu bar icon, the system-wide shortcut, the watch
 //! on the pasteboard, and the hands that carry out what the core decides.
 
+use std::ffi::c_void;
 use std::path::PathBuf;
+use std::ptr::NonNull;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use global_hotkey::hotkey::HotKey;
@@ -14,12 +16,12 @@ use gpui::{
 use hepatis_core::capture::{self, Decision};
 use hepatis_core::footer::{CLEAR_CONFIRMATION, Entry};
 use hepatis_core::item::Reading;
-use hepatis_core::layout::{self, Metrics, Rect, Size, Surroundings};
+use hepatis_core::layout::{self, Metrics, Size, Surroundings};
 use hepatis_core::pasteboard as pb;
 use hepatis_core::settings::PopupPosition;
 use hepatis_core::{Effect, History, Settings, Store};
-use hepatis_macos::{desktop, paste, pasteboard, text};
-use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
+use hepatis_macos::{desktop, paste, pasteboard, status, text};
+use tray_icon::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
 use crate::hotkey;
 use crate::images::Images;
@@ -247,25 +249,7 @@ fn tray(commands: async_channel::Sender<Command>) -> Result<TrayIcon, Box<dyn st
             let _ = commands.try_send(Command::TrayClick);
         }
     }));
-    Ok(TrayIconBuilder::new().with_icon_templated(tray_icon()?).with_tooltip("Hepatis").build()?)
-}
-
-/// A clipboard drawn here, one colour for the menu bar to tint: a board
-/// with a clip at its top.
-fn tray_icon() -> Result<Icon, tray_icon::BadIcon> {
-    const SIZE: u32 = 44;
-    let inside =
-        |x: u32, y: u32, r: (u32, u32, u32, u32)| x >= r.0 && x < r.2 && y >= r.1 && y < r.3;
-    let mut rgba = Vec::with_capacity((SIZE * SIZE * 4) as usize);
-    for y in 0..SIZE {
-        for x in 0..SIZE {
-            let board = inside(x, y, (9, 8, 35, 41)) && !inside(x, y, (12, 11, 32, 38));
-            let clip = inside(x, y, (16, 4, 28, 13));
-            let lines = [18, 24, 30].iter().any(|top| inside(x, y, (16, *top, 28, top + 2)));
-            rgba.extend([0, 0, 0, if board || clip || lines { 255 } else { 0 }]);
-        }
-    }
-    Icon::from_rgba(rgba, SIZE, SIZE)
+    Ok(TrayIconBuilder::new().with_tooltip("Hepatis").build()?)
 }
 
 /// The icon dims while recording is off; the latest copy can stand beside it.
@@ -275,6 +259,16 @@ fn update_tray(cx: &mut App) {
     let title = settings.show_recent_copy_in_menu_bar.then(|| shell.app.history.menu_bar_text());
     shell.tray.set_title(title.filter(|title| !title.is_empty()));
     let _ = shell.tray.set_visible(settings.show_in_status_bar);
+    let paused = settings.recording_disabled();
+    if let Some(item) = status_item(&shell.tray) {
+        status::set(item, settings.menu_icon, paused);
+    }
+}
+
+/// The NSStatusItem behind the menu bar icon.
+fn status_item(tray: &TrayIcon) -> Option<NonNull<c_void>> {
+    let item = tray.ns_status_item()?;
+    NonNull::new(&*item as *const _ as *mut c_void)
 }
 
 /// Looks for a new copy. macOS has no notification for it.
@@ -454,13 +448,8 @@ fn open(position: PopupPosition, cx: &mut App) {
         mouse,
         mouse_screen: under_mouse.map(|screen| screen.visible),
         popup_screen: chosen.map(|screen| screen.visible),
-        // Needs the Accessibility API to ask another app for its window.
-        front_window: None,
-        // The click was on the icon, so the pointer says where it is.
-        status_item: under_mouse.map(|screen| {
-            let bar = screen.frame.max_y() - screen.visible.max_y();
-            (Rect::new(mouse.x - 12.0, screen.visible.max_y(), 24.0, bar), screen.visible)
-        }),
+        front_window: desktop::front_window(),
+        status_item: status_item(&shell_ref.tray).and_then(status::frame),
     };
     let size_pt = Size { width: settings.window_size.0, height: popup::height(shell_ref) };
     let origin = layout::origin(position, size_pt, &around, settings);

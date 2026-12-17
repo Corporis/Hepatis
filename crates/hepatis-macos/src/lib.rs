@@ -9,6 +9,7 @@ pub mod desktop;
 pub mod image;
 pub mod paste;
 pub mod pasteboard;
+pub mod status;
 pub mod text;
 pub mod window;
 

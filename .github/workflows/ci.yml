@@ -33,4 +33,11 @@ jobs:
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
       - run: python3 scripts/check.py
-      - run: cargo build -p hepatis
+      - name: Build Hepatis.app, sandboxed and signed ad hoc
+        run: scripts/bundle.sh
+      - run: ditto -c -k --keepParent target/bundle/Hepatis.app target/bundle/Hepatis.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Hepatis
+          path: target/bundle/Hepatis.zip
+          retention-days: 14
