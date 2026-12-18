@@ -205,56 +205,78 @@ pub fn render(
     };
 
     let mut lines = Vec::new();
-    let application = if item.from_universal_clipboard() {
-        Some("iCloud".to_string())
-    } else {
-        item.application.as_deref().and_then(desktop::app_name)
-    };
-    if let Some(name) = application {
+    // Where it came from, in place of Maccy's Application: one line, and the
+    // rows for its kind of app when opened (HEP-SOURCE-003).
+    let view = source_view(shell, item);
+    let open = shell.source_open == Some(item.id);
+    if let Some(place) = view.place.clone() {
         let icon = shell.icons.get(item.icon_app());
-        // The icon goes between the label and the name, as in Maccy.
-        let line = div()
-            .flex()
-            .gap_1()
-            .items_center()
-            .child(div().flex_none().text_color(theme.secondary).child(t("Application:")))
-            .children(icon.map(|icon| gpui::img(icon).flex_none().size(gpui::px(11.0))))
-            .child(div().min_w_0().child(name));
-        lines.push(line);
-    }
-    let shown = shell.app.history.data(item.id, pb::CORPORIS_SOURCE).ok().flatten();
-    if let Some(shown) = shown.as_deref().and_then(source::shown) {
-        let place = match shown.page {
-            Some(page) => {
-                format!("{} · {}", shown.place, t("page {}").replace("{}", &page.to_string()))
-            }
-            None => shown.place,
-        };
-        let link = shown.link;
+        let id = item.id;
+        let toggle = cx.listener(move |this, _: &ClickEvent, window, cx| {
+            let shell = cx.global_mut::<Shell>();
+            shell.source_open = if shell.source_open == Some(id) { None } else { Some(id) };
+            this.fit(window, cx);
+            cx.notify();
+        });
         lines.push(
             div()
+                .id("preview-source")
                 .flex()
                 .gap_1()
+                .items_center()
+                .cursor_pointer()
                 .child(div().flex_none().text_color(theme.secondary).child(t("Source:")))
-                .child(
-                    div()
-                        .id("preview-source")
-                        .min_w_0()
-                        .truncate()
-                        .text_color(theme.accent)
-                        .cursor_pointer()
-                        .child(place)
-                        .on_click(move |_, _, _| desktop::open(&link)),
-                ),
+                .children(icon.map(|icon| gpui::img(icon).flex_none().size(gpui::px(11.0))))
+                .child(div().min_w_0().truncate().child(place))
+                .child(div().flex_none().text_color(theme.secondary).child(if open {
+                    "▾"
+                } else {
+                    "▸"
+                }))
+                .on_click(toggle)
+                .into_any_element(),
         );
     }
-    if let Some(ready) = shell.images.ready(item.id) {
-        lines.push(info("Dimensions:", format!("{}×{}", ready.width, ready.height), theme));
-        lines.push(info("Size:", preview::byte_size(ready.bytes), theme));
+    if open {
+        for (i, row) in view.rows.into_iter().enumerate() {
+            let value = div().min_w_0().truncate().child(t(&row.value).to_string());
+            let value = match row.link {
+                Some(link) => value
+                    .id(("preview-source-row", i))
+                    .text_color(theme.accent)
+                    .cursor_pointer()
+                    .on_click(move |_, _, _| desktop::open(&link))
+                    .into_any_element(),
+                None => value.into_any_element(),
+            };
+            lines.push(
+                div()
+                    .flex()
+                    .gap_1()
+                    .pl_3()
+                    .child(div().flex_none().text_color(theme.secondary).child(t(row.label)))
+                    .child(value)
+                    .into_any_element(),
+            );
+        }
     }
-    lines.push(info("First copy time:", desktop::date_time(item.first_copied_at), theme));
-    lines.push(info("Last copy time:", desktop::date_time(item.last_copied_at), theme));
-    lines.push(info("Number of copies:", item.number_of_copies.to_string(), theme));
+    if let Some(ready) = shell.images.ready(item.id) {
+        lines.push(
+            info("Dimensions:", format!("{}×{}", ready.width, ready.height), theme)
+                .into_any_element(),
+        );
+        lines.push(info("Size:", preview::byte_size(ready.bytes), theme).into_any_element());
+    }
+    lines.push(
+        info("First copy time:", desktop::date_time(item.first_copied_at), theme)
+            .into_any_element(),
+    );
+    lines.push(
+        info("Last copy time:", desktop::date_time(item.last_copied_at), theme).into_any_element(),
+    );
+    lines.push(
+        info("Number of copies:", item.number_of_copies.to_string(), theme).into_any_element(),
+    );
 
     div()
         .size_full()
@@ -268,4 +290,16 @@ pub fn render(
         .child(body)
         .child(div().h(px(1.0)).flex_none().bg(theme.separator))
         .child(div().flex().flex_none().flex_col().gap(px(2.0)).text_size(px(11.0)).children(lines))
+}
+
+/// The Source of `item`: its `dev.corporis.source`, and the app in front at
+/// the copy.
+pub fn source_view(shell: &Shell, item: &Item) -> source::View {
+    let record = shell.app.history.data(item.id, pb::CORPORIS_SOURCE).ok().flatten();
+    let name = if item.from_universal_clipboard() {
+        Some("iCloud".to_string())
+    } else {
+        item.application.as_deref().and_then(desktop::app_name)
+    };
+    source::view(record.as_deref(), item.application.as_deref(), name)
 }

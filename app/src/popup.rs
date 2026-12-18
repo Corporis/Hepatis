@@ -23,7 +23,6 @@ use hepatis_core::keys::{row_shortcuts, visible_shortcut};
 use hepatis_core::l10n::t;
 use hepatis_core::layout::Rect;
 use hepatis_core::layout::{self, Chrome, Metrics};
-use hepatis_core::pasteboard as pb;
 use hepatis_core::settings::{HighlightMatch, PinTo, Settings};
 use hepatis_core::{Effect, Target};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -93,12 +92,12 @@ fn preview_needs(shell: &Shell) -> Option<f64> {
     let item = app.history.get(id)?;
     let image = shell.images.ready(id).map(|r| (f64::from(r.width), f64::from(r.height)));
     let image = image.or(item.has_image().then_some((1.0, 1.0)));
-    // First and last copy, number of copies; the application, the source,
-    // and for an image its dimensions and size.
-    let lines = 3
-        + usize::from(item.application.is_some() || item.from_universal_clipboard())
-        + usize::from(item.has(pb::CORPORIS_SOURCE))
-        + if item.has_image() { 2 } else { 0 };
+    // First and last copy, number of copies; the Source and its rows when
+    // opened; for an image its dimensions and size.
+    let source = crate::preview::source_view(shell, item);
+    let rows = if shell.source_open == Some(id) { source.rows.len() } else { 0 };
+    let lines =
+        3 + usize::from(source.place.is_some()) + rows + if item.has_image() { 2 } else { 0 };
     Some(layout::preview_height(image, app.settings.preview_width - 24.0, lines))
 }
 

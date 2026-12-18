@@ -54,6 +54,8 @@ pub struct Shell {
     pub images: Images,
     pub icons: Icons,
     pub symbols: Symbols,
+    /// The item whose Source is opened in the preview.
+    pub source_open: Option<i64>,
 }
 impl Global for Shell {}
 
@@ -131,6 +133,7 @@ pub fn run() {
             images: Images::default(),
             icons: Icons::default(),
             symbols: Symbols::default(),
+            source_open: None,
         });
         update_tray(cx);
 

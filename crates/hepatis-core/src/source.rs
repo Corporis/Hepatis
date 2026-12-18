@@ -86,6 +86,126 @@ pub fn shown(bytes: &[u8]) -> Option<Shown> {
     Some(Shown { place, page: None, link: url })
 }
 
+/// The kind of app a copy came from. The preview says more about each.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Browser,
+    Reader,
+    Zotero,
+    Terminal,
+    Other,
+}
+
+/// Apps by bundle id and by the name the window list gives them.
+const KINDS: [(&str, &str, Kind); 15] = [
+    ("com.google.Chrome", "Google Chrome", Kind::Browser),
+    ("com.apple.Safari", "Safari", Kind::Browser),
+    ("com.microsoft.edgemac", "Microsoft Edge", Kind::Browser),
+    ("com.brave.Browser", "Brave Browser", Kind::Browser),
+    ("company.thebrowser.Browser", "Arc", Kind::Browser),
+    ("com.vivaldi.Vivaldi", "Vivaldi", Kind::Browser),
+    ("org.chromium.Chromium", "Chromium", Kind::Browser),
+    ("org.mozilla.firefox", "Firefox", Kind::Browser),
+    ("net.sourceforge.skim-app.skim", "Skim", Kind::Reader),
+    ("com.apple.Preview", "Preview", Kind::Reader),
+    ("org.zotero.zotero", "Zotero", Kind::Zotero),
+    ("com.apple.Terminal", "Terminal", Kind::Terminal),
+    ("com.googlecode.iterm2", "iTerm2", Kind::Terminal),
+    ("dev.corporis.nervi", "Nervi", Kind::Terminal),
+    ("dev.corporis.cordis", "Cordis", Kind::Terminal),
+];
+
+/// The kind of the app named `app`: a bundle id or a name.
+pub fn kind_of(app: Option<&str>) -> Kind {
+    let Some(app) = app else { return Kind::Other };
+    KINDS.iter().find(|(id, name, _)| *id == app || *name == app).map_or(Kind::Other, |k| k.2)
+}
+
+impl Kind {
+    /// In the preview, translated by the caller.
+    pub fn name(self) -> Option<&'static str> {
+        match self {
+            Kind::Browser => Some("Browser"),
+            Kind::Reader => Some("PDF reader"),
+            Kind::Zotero => Some("Zotero"),
+            Kind::Terminal => Some("Terminal"),
+            Kind::Other => None,
+        }
+    }
+}
+
+/// One line of the opened Source: a label to translate, its value, and what
+/// clicking it opens.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Row {
+    pub label: &'static str,
+    pub value: String,
+    pub link: Option<String>,
+}
+
+/// The Source of the preview: one line closed, the rows for its kind open.
+#[derive(Debug, PartialEq, Eq)]
+pub struct View {
+    /// A host, a file's name, or else the app's name.
+    pub place: Option<String>,
+    pub kind: Kind,
+    pub rows: Vec<Row>,
+}
+
+/// What the preview says about where a copy came from. `record` is the
+/// item's `dev.corporis.source`, `app` the app in front at the copy (a bundle
+/// id) and `app_name` its name. The record's own app, which Oculi gives for
+/// the window it captured, comes first.
+pub fn view(record: Option<&[u8]>, app: Option<&str>, app_name: Option<String>) -> View {
+    let record: Record = record.and_then(|b| serde_json::from_slice(b).ok()).unwrap_or_default();
+    let shown = shown_record(&record);
+    let kind = match kind_of(record.application.as_deref()) {
+        Kind::Other => kind_of(app),
+        kind => kind,
+    };
+    let name = record.application.clone().or(app_name);
+    let mut rows = Vec::new();
+    let mut row = |label, value: Option<String>, link: Option<String>| {
+        if let Some(value) = value.filter(|v| !v.trim().is_empty()) {
+            rows.push(Row { label, value, link });
+        }
+    };
+    row("Kind:", kind.name().map(str::to_owned), None);
+    let url = record.url.as_deref().and_then(web_address);
+    let file = shown.as_ref().filter(|s| s.link.starts_with("file://"));
+    match kind {
+        Kind::Browser => {
+            row("Title:", record.window_title.clone(), None);
+            row("Address:", url.clone(), url.clone());
+        }
+        Kind::Reader | Kind::Zotero => {
+            row("File:", file.map(|f| f.place.clone()), file.map(|f| f.link.clone()));
+            row("Page:", file.and_then(|f| f.page).map(|p| p.to_string()), None);
+            row("Folder:", file.and_then(|f| folder(&f.link)), None);
+            row("Address:", url.clone(), url.clone());
+        }
+        Kind::Terminal => row("Window:", record.window_title.clone(), None),
+        Kind::Other => {
+            row("App:", name.clone(), None);
+            row("Window:", record.window_title.clone(), None);
+            row("Address:", url.clone(), url.clone());
+            row("File:", file.map(|f| f.place.clone()), file.map(|f| f.link.clone()));
+        }
+    }
+    View { place: shown.map(|s| s.place).or(name), kind, rows }
+}
+
+fn shown_record(record: &Record) -> Option<Shown> {
+    shown(&serde_json::to_vec(record).ok()?)
+}
+
+/// The folder a `file://` link is in, as a path.
+fn folder(link: &str) -> Option<String> {
+    let path = decode(link.strip_prefix("file://")?);
+    let (parent, _) = path.rsplit_once('/')?;
+    (!parent.is_empty()).then(|| parent.to_owned())
+}
+
 fn decode(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -173,6 +293,41 @@ mod tests {
         assert_eq!(from_pasteboard(&[data(pb::STRING, b"w")], None, 0), None);
         let odd = [data(pb::CHROMIUM_SOURCE_URL, b"chrome://settings")];
         assert_eq!(from_pasteboard(&odd, Some("javascript:alert(1)"), 0), None);
+    }
+
+    #[test]
+    fn each_kind_of_app_says_what_it_knows() {
+        let chrome = br#"{"client":"oculi","captured_at":"x","application":"Google Chrome",
+            "window_title":"Zwitterionic Polymers | Chem. Rev.","url":"https://pubs.acs.org/doi/10.1021/x"}"#;
+        let browser = view(Some(chrome), Some("dev.corporis.oculi"), Some("Oculi".into()));
+        assert_eq!((browser.place.as_deref(), browser.kind), (Some("pubs.acs.org"), Kind::Browser));
+        let labels: Vec<_> = browser.rows.iter().map(|r| r.label).collect();
+        assert_eq!(labels, ["Kind:", "Title:", "Address:"]);
+        assert_eq!(browser.rows[2].link.as_deref(), Some("https://pubs.acs.org/doi/10.1021/x"));
+
+        let skim = br#"{"client":"oculi","captured_at":"x","application":"Skim",
+            "document":"file:///Users/a/Papers/My%20Paper.pdf","page":3}"#;
+        let reader = view(Some(skim), None, None);
+        assert_eq!((reader.place.as_deref(), reader.kind), (Some("My Paper.pdf"), Kind::Reader));
+        let rows: Vec<_> = reader.rows.iter().map(|r| (r.label, r.value.as_str())).collect();
+        assert_eq!(
+            rows,
+            [
+                ("Kind:", "PDF reader"),
+                ("File:", "My Paper.pdf"),
+                ("Page:", "4"),
+                ("Folder:", "/Users/a/Papers")
+            ]
+        );
+
+        // A copy in a terminal, with nothing on the pasteboard but the text.
+        let terminal = view(None, Some("com.apple.Terminal"), Some("Terminal".into()));
+        assert_eq!((terminal.place.as_deref(), terminal.kind), (Some("Terminal"), Kind::Terminal));
+        assert_eq!(terminal.rows.len(), 1);
+
+        let other = view(None, Some("com.example.notes"), Some("Notes".into()));
+        assert_eq!(other.place.as_deref(), Some("Notes"));
+        assert_eq!(other.rows.iter().map(|r| r.label).collect::<Vec<_>>(), ["App:"]);
     }
 
     #[test]
