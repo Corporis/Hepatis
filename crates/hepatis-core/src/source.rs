@@ -121,19 +121,6 @@ pub fn kind_of(app: Option<&str>) -> Kind {
     KINDS.iter().find(|(id, name, _)| *id == app || *name == app).map_or(Kind::Other, |k| k.2)
 }
 
-impl Kind {
-    /// In the preview, translated by the caller.
-    pub fn name(self) -> Option<&'static str> {
-        match self {
-            Kind::Browser => Some("Browser"),
-            Kind::Reader => Some("PDF reader"),
-            Kind::Zotero => Some("Zotero"),
-            Kind::Terminal => Some("Terminal"),
-            Kind::Other => None,
-        }
-    }
-}
-
 /// One line of the opened Source: a label to translate, its value, and what
 /// clicking it opens.
 #[derive(Debug, PartialEq, Eq)]
@@ -170,13 +157,12 @@ pub fn view(record: Option<&[u8]>, app: Option<&str>, app_name: Option<String>) 
             rows.push(Row { label, value, link });
         }
     };
-    row("Kind:", kind.name().map(str::to_owned), None);
     let url = record.url.as_deref().and_then(web_address);
     let file = shown.as_ref().filter(|s| s.link.starts_with("file://"));
     match kind {
         Kind::Browser => {
-            row("Title:", record.window_title.clone(), None);
             row("Address:", url.clone(), url.clone());
+            row("Title:", record.window_title.clone(), None);
         }
         Kind::Reader | Kind::Zotero => {
             row("File:", file.map(|f| f.place.clone()), file.map(|f| f.link.clone()));
@@ -302,8 +288,8 @@ mod tests {
         let browser = view(Some(chrome), Some("dev.corporis.oculi"), Some("Oculi".into()));
         assert_eq!((browser.place.as_deref(), browser.kind), (Some("pubs.acs.org"), Kind::Browser));
         let labels: Vec<_> = browser.rows.iter().map(|r| r.label).collect();
-        assert_eq!(labels, ["Kind:", "Title:", "Address:"]);
-        assert_eq!(browser.rows[2].link.as_deref(), Some("https://pubs.acs.org/doi/10.1021/x"));
+        assert_eq!(labels, ["Address:", "Title:"]);
+        assert_eq!(browser.rows[0].link.as_deref(), Some("https://pubs.acs.org/doi/10.1021/x"));
 
         let skim = br#"{"client":"oculi","captured_at":"x","application":"Skim",
             "document":"file:///Users/a/Papers/My%20Paper.pdf","page":3}"#;
@@ -312,18 +298,13 @@ mod tests {
         let rows: Vec<_> = reader.rows.iter().map(|r| (r.label, r.value.as_str())).collect();
         assert_eq!(
             rows,
-            [
-                ("Kind:", "PDF reader"),
-                ("File:", "My Paper.pdf"),
-                ("Page:", "4"),
-                ("Folder:", "/Users/a/Papers")
-            ]
+            [("File:", "My Paper.pdf"), ("Page:", "4"), ("Folder:", "/Users/a/Papers")]
         );
 
         // A copy in a terminal, with nothing on the pasteboard but the text.
         let terminal = view(None, Some("com.apple.Terminal"), Some("Terminal".into()));
         assert_eq!((terminal.place.as_deref(), terminal.kind), (Some("Terminal"), Kind::Terminal));
-        assert_eq!(terminal.rows.len(), 1);
+        assert!(terminal.rows.is_empty());
 
         let other = view(None, Some("com.example.notes"), Some("Notes".into()));
         assert_eq!(other.place.as_deref(), Some("Notes"));

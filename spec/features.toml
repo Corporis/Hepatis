@@ -304,7 +304,7 @@ note = "Not in Maccy. Not yet seen running. A web archive is still not stored; o
 
 [[feature]]
 id = "HEP-SOURCE-003"
-title = "The preview's Source, in place of Application: the app's icon and the site or file; opened, the rows for its kind of app (browser: title and address; PDF reader and Zotero: file, page, folder; terminal: window)"
+title = "The preview's Source, in place of Application: the app's icon and the site or file; opened, the rows for its kind of app (browser: address and title; PDF reader and Zotero: file, page, folder; terminal: window)"
 status = "partial"
 evidence = "hepatis-core source::tests::the_preview_names_the_place; app preview.rs"
 note = "Not in Maccy, which has Application here; asked for by the owner on 2026-12-18. Not yet seen running. No DOI or paper details, only what the copy said. Only web addresses and PDF files are opened: any app can put a source on the pasteboard."

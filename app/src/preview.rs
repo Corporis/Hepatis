@@ -239,7 +239,7 @@ pub fn render(
     }
     if open {
         for (i, row) in view.rows.into_iter().enumerate() {
-            let value = div().min_w_0().truncate().child(t(&row.value).to_string());
+            let value = div().min_w_0().truncate().child(row.value);
             let value = match row.link {
                 Some(link) => value
                     .id(("preview-source-row", i))
