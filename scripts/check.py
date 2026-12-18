@@ -13,6 +13,15 @@ JOBS = [
     ("test", ["cargo", "test", "--workspace"]),
 ]
 
+# The off-screen pictures for agents and the README (`--snapshot`), built only
+# with their feature: checked here so that they keep compiling. macOS only, as
+# they draw with the Mac's headless renderer.
+if sys.platform == "darwin":
+    JOBS.append((
+        "clippy snapshot",
+        ["cargo", "clippy", "-p", "hepatis", "--features", "snapshot", "--", "-D", "warnings"],
+    ))
+
 # Logic crates never pull in a UI toolkit or an Apple framework binding.
 PURE = ["hepatis-core"]
 FORBIDDEN = ("gpui", "objc2")
