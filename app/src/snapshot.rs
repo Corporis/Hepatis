@@ -139,7 +139,8 @@ fn open_popup(cx: &mut HeadlessAppContext, with_preview: bool) -> Result<AnyWind
     });
     let width = width + if with_preview { extra } else { 0.0 };
     let window = cx.open_window(size(px(width as f32), px(height as f32)), |window, cx| {
-        cx.new(|cx| popup::Popup::new(window, cx))
+        let popup = cx.new(|cx| popup::Popup::new(window, cx));
+        cx.new(|_| Desk { popup })
     })?;
     // Thumbnails and the preview's image are read off the main thread.
     for _ in 0..50 {
@@ -172,6 +173,25 @@ fn chart_png(cx: &mut HeadlessAppContext) -> Result<Vec<u8>> {
     let mut png = std::io::Cursor::new(Vec::new());
     image.write_to(&mut png, image::ImageFormat::Png)?;
     Ok(png.into_inner())
+}
+
+/// A light wallpaper behind the popup. On screen its see-through background
+/// shows the desktop; off screen there is none, so this stands for it.
+struct Desk {
+    popup: gpui::Entity<popup::Popup>,
+}
+
+impl Render for Desk {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .bg(gpui::linear_gradient(
+                135.0,
+                gpui::linear_color_stop(rgb(0xd9ecfb), 0.0),
+                gpui::linear_color_stop(rgb(0xeadffb), 1.0),
+            ))
+            .child(self.popup.clone())
+    }
 }
 
 struct Chart;

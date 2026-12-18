@@ -5,8 +5,9 @@
 
 Runs `hepatis --snapshot` (built with `--features snapshot`) into a temporary
 folder over a sample history: your history, pasteboard and menu bar are never
-touched. The popup is see-through, as it is on screen; here it is laid on a
-wallpaper with the rounded corners and shadow macOS gives it. Writes docs/media/.
+touched. The popup is see-through, as it is on screen: the snapshot draws it over a
+light wallpaper, and this sets it on one with the rounded corners and shadow
+macOS gives it. Writes docs/media/.
 """
 
 import subprocess
@@ -32,19 +33,17 @@ def wallpaper(width: int, height: int) -> Image.Image:
 
 
 def on_desktop(window: Image.Image, margin: int = 90) -> Image.Image:
-    """The window on a wallpaper, frosted behind, rounded, with a soft shadow."""
+    """The window, drawn over a light wallpaper by the snapshot, set on the same
+    wallpaper with the rounded corners and soft shadow macOS gives it."""
     window = window.convert("RGBA")
     w, h = window.size
     wall = wallpaper(w + 2 * margin, h + 2 * margin).convert("RGBA")
     mask = Image.new("L", (w, h), 0)
     ImageDraw.Draw(mask).rounded_rectangle((0, 0, w - 1, h - 1), radius=22, fill=255)
     shadow = Image.new("RGBA", wall.size, (0, 0, 0, 0))
-    shadow.paste(Image.new("RGBA", (w, h), (0, 0, 0, 110)), (margin, margin + 18), mask)
+    shadow.paste(Image.new("RGBA", (w, h), (0, 0, 0, 90)), (margin, margin + 18), mask)
     wall = Image.alpha_composite(wall, shadow.filter(ImageFilter.GaussianBlur(30)))
-    frost = wall.crop((margin, margin, margin + w, margin + h)).filter(ImageFilter.GaussianBlur(24))
-    frost = Image.alpha_composite(frost, Image.new("RGBA", (w, h), (246, 246, 248, 150)))
-    frost = Image.alpha_composite(frost, window)
-    wall.paste(frost, (margin, margin), mask)
+    wall.paste(window, (margin, margin), mask)
     return wall.convert("RGB")
 
 
