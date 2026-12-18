@@ -12,7 +12,8 @@ use objc2::runtime::AnyObject;
 use objc2::{MainThreadMarker, class, msg_send};
 use objc2_foundation::{NSData, NSRect, NSSize, NSString};
 
-/// Hepatis's own icon: the logo's outline, black for the menu bar to tint.
+/// Hepatis's own icon: the logo, whole, as the other Corporis apps have it; the
+/// menu bar tints it by its alpha.
 const LOGO: &[u8] = include_bytes!("../../../assets/MenuIcon@2x.png");
 
 fn button(item: NonNull<c_void>) -> Option<*mut AnyObject> {
@@ -34,7 +35,7 @@ fn image(icon: MenuIcon) -> Option<Retained<AnyObject>> {
                     msg_send![msg_send![class!(NSImage), alloc], initWithData: &*data];
                 if let Some(image) = &image {
                     // The picture is drawn at twice the size, for Retina.
-                    let _: () = msg_send![&**image, setSize: NSSize::new(23.0, 16.0)];
+                    let _: () = msg_send![&**image, setSize: NSSize::new(22.0, 22.0)];
                 }
                 image
             }
