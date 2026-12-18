@@ -4,8 +4,9 @@
 use hepatis_core::capture::{Snapshot, SnapshotItem};
 use hepatis_core::item::Data;
 use hepatis_core::pasteboard as pb;
-use objc2::msg_send;
 use objc2::rc::Retained;
+use objc2::runtime::{AnyClass, AnyObject};
+use objc2::{class, msg_send};
 use objc2_app_kit::{NSPasteboard, NSPasteboardItem};
 use objc2_foundation::{NSArray, NSData, NSString, NSURL};
 
@@ -53,6 +54,47 @@ pub fn read(wanted: &[(usize, String)]) -> Vec<Data> {
             Some(Data { kind: kind.clone(), bytes: data.to_vec() })
         })
         .collect()
+}
+
+/// The main address of the web archive Safari puts on the pasteboard with
+/// copied text. Only the address is read; the archive is never stored.
+pub fn web_archive_url() -> Option<String> {
+    let pasteboard = general();
+    let data = [pb::SAFARI_WEB_ARCHIVE, pb::APPLE_WEB_ARCHIVE]
+        .iter()
+        .find_map(|kind| pasteboard.dataForType(&NSString::from_str(kind)))?;
+    let is = |object: &AnyObject, class: &AnyClass| -> bool {
+        // SAFETY: isKindOfClass: takes any class and answers a BOOL.
+        unsafe { msg_send![object, isKindOfClass: class] }
+    };
+    let value = |dictionary: &AnyObject, key: &str| -> Option<Retained<AnyObject>> {
+        if !is(dictionary, class!(NSDictionary)) {
+            return None;
+        }
+        // SAFETY: the receiver is an NSDictionary; objectForKey: answers nil
+        // for a key it does not have.
+        unsafe { msg_send![dictionary, objectForKey: &*NSString::from_str(key)] }
+    };
+    // SAFETY: a class method that takes NSData and options; the format and
+    // error pointers may be null. It answers nil for data that are no list.
+    let list: Option<Retained<AnyObject>> = unsafe {
+        msg_send![
+            class!(NSPropertyListSerialization),
+            propertyListWithData: &*data,
+            options: 0usize,
+            format: std::ptr::null_mut::<usize>(),
+            error: std::ptr::null_mut::<*mut AnyObject>()
+        ]
+    };
+    let list = list?;
+    let main = value(&list, "WebMainResource")?;
+    let url = value(&main, "WebResourceURL")?;
+    if !is(&url, class!(NSString)) {
+        return None;
+    }
+    // SAFETY: just checked to be an NSString.
+    let url: Retained<NSString> = unsafe { Retained::cast_unchecked(url) };
+    Some(url.to_string())
 }
 
 /// Puts an item back. File URLs go as objects, so that Finder takes them;

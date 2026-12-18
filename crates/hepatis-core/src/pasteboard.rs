@@ -24,16 +24,18 @@ pub const MODIFIED: &str = "x.nspasteboard.ModifiedType";
 
 /// Marks what Hepatis itself wrote to the pasteboard.
 pub const FROM_HEPATIS: &str = "dev.corporis.hepatis.self";
+/// Where a copy came from, as the Corporis apps write it (crate::source).
+pub const CORPORIS_SOURCE: &str = "dev.corporis.source";
 
 pub const MICROSOFT_OBJECT_LINK: &str = "com.microsoft.ObjectLink";
 pub const MICROSOFT_LINK_SOURCE: &str = "com.microsoft.Link-Source";
 
 const LINK_PRESENTATION_METADATA: &str = "com.apple.linkpresentation.metadata";
 const CUSTOM_WEBKIT_DATA: &str = "com.apple.WebKit.custom-pasteboard-data";
-const SAFARI_WEB_ARCHIVE: &str = "com.apple.webarchive";
-const APPLE_WEB_ARCHIVE: &str = "Apple Web Archive pasteboard type";
+pub const SAFARI_WEB_ARCHIVE: &str = "com.apple.webarchive";
+pub const APPLE_WEB_ARCHIVE: &str = "Apple Web Archive pasteboard type";
 const CUSTOM_CHROMIUM_DATA: &str = "org.chromium.web-custom-data";
-const CHROMIUM_SOURCE_URL: &str = "org.chromium.source-url";
+pub const CHROMIUM_SOURCE_URL: &str = "org.chromium.source-url";
 const CHROMIUM_SOURCE_TOKEN: &str = "org.chromium.internal.source-rfh-token";
 const NOTES_RICH_TEXT: &str = "com.apple.notes.richtext";
 
@@ -60,9 +62,10 @@ pub const SWITCHABLE: [&str; 6] = [FILE_URL, HTML, PNG, RTF, STRING, TIFF];
 
 /// Types that change from one copy of the same thing to the next. Two copies
 /// that differ only in these are the same item.
-pub const VOLATILE: [&str; 9] = [
+pub const VOLATILE: [&str; 10] = [
     MODIFIED,
     FROM_HEPATIS,
+    CORPORIS_SOURCE,
     LINK_PRESENTATION_METADATA,
     CUSTOM_WEBKIT_DATA,
     SOURCE,

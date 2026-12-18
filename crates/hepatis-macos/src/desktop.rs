@@ -88,6 +88,13 @@ pub fn bundle_id_of(path: &std::path::Path) -> Option<String> {
     bundle.bundleIdentifier().map(|id| id.to_string())
 }
 
+/// Opens a web address or a file with the app the user chose for it.
+pub fn open(link: &str) {
+    if let Some(url) = objc2_foundation::NSURL::URLWithString(&NSString::from_str(link)) {
+        NSWorkspace::sharedWorkspace().openURL(&url);
+    }
+}
+
 /// The name an app goes by in Finder, from its bundle id.
 pub fn app_name(bundle_id: &str) -> Option<String> {
     let url = NSWorkspace::sharedWorkspace()

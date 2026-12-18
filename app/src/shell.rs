@@ -20,6 +20,7 @@ use hepatis_core::l10n::{self, t};
 use hepatis_core::layout::{self, Metrics, Size, Surroundings};
 use hepatis_core::pasteboard as pb;
 use hepatis_core::settings::PopupPosition;
+use hepatis_core::source;
 use hepatis_core::{Effect, History, Settings, Store};
 use hepatis_macos::{alert, desktop, editor, paste, pasteboard, status, system, text, vision};
 use tray_icon::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
@@ -323,7 +324,19 @@ fn poll(cx: &mut App) {
     let was_paused = shell.app.settings.ignore_events;
     let mut new_image = None;
     if let Decision::Read(wanted) = capture::decide(&snapshot, &mut shell.app.settings) {
-        let data = pasteboard::read(&wanted);
+        let mut data = pasteboard::read(&wanted);
+        // Where it came from, if the copying app said so (HEP-SOURCE-002).
+        let said = |kind: &str| data.iter().any(|d| d.kind == kind);
+        let archive = !said(pb::CORPORIS_SOURCE)
+            && !said(pb::CHROMIUM_SOURCE_URL)
+            && snapshot
+                .types
+                .iter()
+                .any(|t| t == pb::SAFARI_WEB_ARCHIVE || t == pb::APPLE_WEB_ARCHIVE);
+        let archive_url = if archive { pasteboard::web_archive_url() } else { None };
+        if !data.is_empty() {
+            data.extend(source::from_pasteboard(&data, archive_url.as_deref(), now_ms()));
+        }
         if !data.is_empty() {
             // Rich text is turned into plain only when it has to title the item.
             let has_text = data.iter().any(|d| d.kind == pb::STRING);

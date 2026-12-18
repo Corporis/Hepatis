@@ -10,6 +10,7 @@ use hepatis_core::item::Item;
 use hepatis_core::l10n::t;
 use hepatis_core::pasteboard as pb;
 use hepatis_core::preview;
+use hepatis_core::source;
 use hepatis_macos::{desktop, text};
 
 use crate::images::Picture;
@@ -218,6 +219,32 @@ pub fn render(
             .children(icon.map(|icon| gpui::img(icon).flex_none().size(gpui::px(11.0))))
             .child(div().min_w_0().child(name));
         lines.push(line);
+    }
+    let shown = shell.app.history.data(item.id, pb::CORPORIS_SOURCE).ok().flatten();
+    if let Some(shown) = shown.as_deref().and_then(source::shown) {
+        let place = match shown.page {
+            Some(page) => {
+                format!("{} · {}", shown.place, t("page {}").replace("{}", &page.to_string()))
+            }
+            None => shown.place,
+        };
+        let link = shown.link;
+        lines.push(
+            div()
+                .flex()
+                .gap_1()
+                .child(div().flex_none().text_color(theme.secondary).child(t("Source:")))
+                .child(
+                    div()
+                        .id("preview-source")
+                        .min_w_0()
+                        .truncate()
+                        .text_color(theme.accent)
+                        .cursor_pointer()
+                        .child(place)
+                        .on_click(move |_, _, _| desktop::open(&link)),
+                ),
+        );
     }
     if let Some(ready) = shell.images.ready(item.id) {
         lines.push(info("Dimensions:", format!("{}×{}", ready.width, ready.height), theme));

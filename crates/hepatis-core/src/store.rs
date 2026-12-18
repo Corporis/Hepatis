@@ -170,6 +170,35 @@ impl Store {
         Ok(())
     }
 
+    /// Puts `data` in place of the item's format of its kind, or after the
+    /// others if it has none. The rest stays as it is.
+    pub fn set_content(&mut self, item: &mut Item, data: &Data) -> Result<()> {
+        let tx = self.db.transaction()?;
+        let position: i64 = tx.query_row(
+            "SELECT coalesce(
+               (SELECT position FROM contents WHERE item_id = ?1 AND kind = ?2),
+               (SELECT coalesce(max(position) + 1, 0) FROM contents WHERE item_id = ?1))",
+            params![item.id, data.kind],
+            |row| row.get(0),
+        )?;
+        tx.execute(
+            "DELETE FROM contents WHERE item_id = ?1 AND kind = ?2",
+            params![item.id, data.kind],
+        )?;
+        let hash = crate::item::hash(&data.bytes);
+        tx.execute(
+            "INSERT INTO contents (item_id, position, kind, hash, data) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![item.id, position, data.kind, hash, data.bytes],
+        )?;
+        tx.commit()?;
+        let content = Content::from(data);
+        match item.contents.iter_mut().find(|c| c.kind == data.kind) {
+            Some(mine) => *mine = content,
+            None => item.contents.push(content),
+        }
+        Ok(())
+    }
+
     pub fn delete(&mut self, id: i64) -> Result<()> {
         self.db.execute("DELETE FROM items WHERE id = ?1", [id])?;
         Ok(())

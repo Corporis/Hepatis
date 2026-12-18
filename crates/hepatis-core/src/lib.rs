@@ -22,6 +22,7 @@ pub mod pins;
 pub mod preview;
 pub mod search;
 pub mod settings;
+pub mod source;
 pub mod store;
 pub mod thumbnail;
 

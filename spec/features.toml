@@ -291,20 +291,23 @@ note = "Out of scope for the first version."
 [[feature]]
 id = "HEP-SOURCE-001"
 title = "dev.corporis.source is kept with the copy and written back with it, so a capture from Oculi keeps where it came from"
-status = "todo"
-note = "Not in Maccy. A type beside an enabled one is stored already (capture::decide); still to test with Oculi's type. Pasting without formatting leaves it out, as it leaves out all but text and files. Like the other source types it is volatile: two copies of the same thing are one item, with the latest copy's source."
+status = "partial"
+evidence = "hepatis-core history::tests::the_same_thing_copied_again_keeps_the_latest_source"
+note = "Not in Maccy. Not yet seen running. A type beside an enabled one is stored (capture::decide). Pasting without formatting leaves it out, as it leaves out all but text and files. Like the other source types it is volatile: two copies of the same thing are one item, and a newer source takes the old one's place."
 
 [[feature]]
 id = "HEP-SOURCE-002"
-title = "Other apps' sources (Chromium's source URL, the main address of a Safari web archive, org.nspasteboard.source) become one dev.corporis.source, observed_by pasteboard"
-status = "todo"
-note = "Not in Maccy. A web archive is still not stored; only its main address is read from it."
+title = "Other apps' sources (Chromium's source URL, the main address of a Safari web archive) become one dev.corporis.source, observed_by pasteboard"
+status = "partial"
+evidence = "hepatis-core source::tests; hepatis-macos pasteboard::web_archive_url"
+note = "Not in Maccy. Not yet seen running. A web archive is still not stored; only its main address is read from it, and only when nothing else says where the copy came from. The app in front is kept as before, in the item's application."
 
 [[feature]]
 id = "HEP-SOURCE-003"
 title = "The preview shows where an item came from beside its application, and opens it"
-status = "todo"
-note = "Not in Maccy."
+status = "partial"
+evidence = "hepatis-core source::tests::the_preview_names_the_place; app preview.rs"
+note = "Not in Maccy. Not yet seen running. Only web addresses and PDF files are opened: any app can put a source on the pasteboard."
 
 [[feature]]
 id = "HEP-SOURCE-004"

@@ -192,6 +192,9 @@ impl History {
             let mut item = self.take(id).expect("the item was just found");
             if edited.is_some() {
                 self.store.replace_contents(&mut item, reading.data)?;
+            } else if let Some(source) = newer_source(&item, reading.data) {
+                // The latest copy says where it came from (HEP-SOURCE-001).
+                self.store.set_content(&mut item, source)?;
             }
             item.last_copied_at = now;
             item.number_of_copies += 1;
@@ -483,6 +486,14 @@ fn sort(items: &mut [Item], by: SortBy) {
     }
 }
 
+/// The source a new copy brings, if it differs from the item's.
+fn newer_source<'a>(item: &Item, data: &'a [Data]) -> Option<&'a Data> {
+    let source = data.iter().find(|d| d.kind == pb::CORPORIS_SOURCE)?;
+    let hash = Content::from(source).hash;
+    let known = item.contents.iter().any(|c| c.kind == pb::CORPORIS_SOURCE && c.hash == hash);
+    (!known).then_some(source)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -545,6 +556,28 @@ mod tests {
         assert_eq!(f.titles(), ["one", "two"]);
         let item = f.history.get(first.id).unwrap();
         assert_eq!((item.number_of_copies, item.first_copied_at, item.last_copied_at), (2, 1, 3));
+    }
+
+    #[test]
+    fn the_same_thing_copied_again_keeps_the_latest_source() {
+        let mut f = Fixture::new();
+        let source = |url: &str| Data::new(pb::CORPORIS_SOURCE, format!("{{\"url\":\"{url}\"}}"));
+        let rich = [Data::new(pb::STRING, "one"), Data::new(pb::RTF, "{one}")];
+        let first = f.copy_data(&[rich[0].clone(), rich[1].clone(), source("https://a.org")]);
+        let again = f.copy_data(&[rich[0].clone(), source("https://b.org")]);
+        assert_eq!(again, Added { id: first.id, is_new: false });
+        let kept = f.history.data(first.id, pb::CORPORIS_SOURCE).unwrap().unwrap();
+        assert_eq!(kept, source("https://b.org").bytes);
+        // Its other formats stay, even those the second copy lacked.
+        assert_eq!(f.history.data(first.id, pb::RTF).unwrap().unwrap(), b"{one}");
+        let item = f.history.get(first.id).unwrap();
+        assert_eq!(item.contents.iter().filter(|c| c.kind == pb::CORPORIS_SOURCE).count(), 1);
+        // A copy without a source leaves the last one there.
+        f.copy_data(&rich);
+        assert_eq!(
+            f.history.data(first.id, pb::CORPORIS_SOURCE).unwrap().unwrap(),
+            source("https://b.org").bytes
+        );
     }
 
     #[test]
