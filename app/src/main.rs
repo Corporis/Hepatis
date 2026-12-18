@@ -16,11 +16,29 @@ mod preview;
 mod settings;
 #[cfg(target_os = "macos")]
 mod shell;
+#[cfg(all(target_os = "macos", feature = "snapshot"))]
+mod snapshot;
 #[cfg(target_os = "macos")]
 mod theme;
 
 #[cfg(target_os = "macos")]
 fn main() {
+    // `hepatis --snapshot <dir>`, built with `--features snapshot`.
+    #[cfg(feature = "snapshot")]
+    {
+        let args: Vec<String> = std::env::args().collect();
+        if let [_, flag, dir] = args.as_slice()
+            && flag == "--snapshot"
+        {
+            std::process::exit(match snapshot::draw(std::path::Path::new(dir)) {
+                Ok(()) => 0,
+                Err(error) => {
+                    eprintln!("hepatis: {error}");
+                    1
+                }
+            });
+        }
+    }
     shell::run();
 }
 

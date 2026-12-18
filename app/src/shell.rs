@@ -46,7 +46,8 @@ pub struct Shell {
     pub confirming: bool,
     settings_path: PathBuf,
     change_count: i64,
-    tray: TrayIcon,
+    /// None only while drawing snapshots, off screen.
+    tray: Option<TrayIcon>,
     hotkeys: Option<GlobalHotKeyManager>,
     /// The shortcut registered now, to take back when it changes.
     hotkey: Option<HotKey>,
@@ -58,6 +59,89 @@ pub struct Shell {
     pub source_open: Option<i64>,
 }
 impl Global for Shell {}
+
+/// A Shell with no menu bar icon, no shortcut and nothing polled: for
+/// drawing snapshots off screen over a sample history (snapshot.rs).
+#[cfg(feature = "snapshot")]
+pub(crate) fn headless(app: hepatis_core::App, dir: &std::path::Path) -> Shell {
+    Shell {
+        app,
+        metrics: Metrics::for_macos(desktop::os_major()),
+        accent: None,
+        popup: None,
+        confirming: false,
+        settings_path: dir.join("settings.toml"),
+        change_count: 0,
+        tray: None,
+        hotkeys: None,
+        hotkey: None,
+        settings: None,
+        images: Images::default(),
+        icons: Icons::default(),
+        symbols: Symbols::default(),
+        source_open: None,
+    }
+}
+
+/// What snapshot.rs does to a headless Shell, through the core as the app does.
+#[cfg(feature = "snapshot")]
+pub(crate) mod drive {
+    use gpui::App;
+    use hepatis_core::item::Reading;
+
+    use super::shell;
+
+    /// As the shortcut opens the popup, and it opened.
+    pub fn open(cx: &mut App) {
+        let app = &mut shell(cx).app;
+        let _ = app.hotkey_pressed();
+        let _ = app.opened();
+    }
+
+    pub fn close(cx: &mut App) {
+        shell(cx).app.closed();
+        shell(cx).source_open = None;
+    }
+
+    pub fn set_query(cx: &mut App, query: &str) {
+        let _ = shell(cx).app.set_query(query);
+    }
+
+    /// A key of the popup, as the core takes it from the popup's own handler.
+    pub fn key(cx: &mut App, key: hepatis_core::keys::Key, mods: hepatis_core::keys::Mods) {
+        let _ = shell(cx).app.key_down(key, mods);
+    }
+
+    pub fn open_source_of_selected(cx: &mut App) {
+        let shell = shell(cx);
+        shell.source_open = shell.app.selected_item();
+    }
+
+    pub fn copied(cx: &mut App, reading: &Reading<'_>, app: &str, count: i64, now: i64) {
+        let _ = shell(cx).app.copied(reading, Some(app.into()), count, now);
+    }
+
+    /// Pins the item whose title starts with `text`.
+    pub fn pin(cx: &mut App, text: &str) {
+        let app = &mut shell(cx).app;
+        let id =
+            app.rows().iter().find(|row| row.item.title.starts_with(text)).map(|row| row.item.id);
+        if let Some(id) = id {
+            let _ = app.history.toggle_pin(id, &mut app.settings, &mut |_| 0);
+        }
+    }
+
+    /// Every image in the list has been read.
+    pub fn images_ready(cx: &mut App) -> bool {
+        let shell = shell(cx);
+        shell
+            .app
+            .rows()
+            .iter()
+            .filter(|row| row.item.has_image())
+            .all(|row| shell.images.ready(row.item.id).is_some())
+    }
+}
 
 fn shell(cx: &mut App) -> &mut Shell {
     cx.global_mut::<Shell>()
@@ -126,7 +210,7 @@ pub fn run() {
             settings_path,
             // What is on the pasteboard at launch is not recorded.
             change_count: pasteboard::change_count(),
-            tray,
+            tray: Some(tray),
             hotkeys,
             hotkey,
             settings: None,
@@ -269,10 +353,11 @@ fn update_tray(cx: &mut App) {
     let shell = shell(cx);
     let settings = &shell.app.settings;
     let title = settings.show_recent_copy_in_menu_bar.then(|| shell.app.history.menu_bar_text());
-    shell.tray.set_title(title.filter(|title| !title.is_empty()));
-    let _ = shell.tray.set_visible(settings.show_in_status_bar);
+    let Some(tray) = &shell.tray else { return };
+    tray.set_title(title.filter(|title| !title.is_empty()));
+    let _ = tray.set_visible(settings.show_in_status_bar);
     let paused = settings.recording_disabled();
-    if let Some(item) = status_item(&shell.tray) {
+    if let Some(item) = status_item(tray) {
         status::set(item, settings.menu_icon, paused);
     }
 }
@@ -578,7 +663,7 @@ fn open(position: PopupPosition, cx: &mut App) {
         mouse_screen: under_mouse.map(|screen| screen.visible),
         popup_screen: chosen.map(|screen| screen.visible),
         front_window: desktop::front_window(),
-        status_item: status_item(&shell_ref.tray).and_then(status::frame),
+        status_item: shell_ref.tray.as_ref().and_then(status_item).and_then(status::frame),
     };
     let size_pt = Size { width: settings.window_size.0, height: popup::height(shell_ref) };
     let origin = layout::origin(position, size_pt, &around, settings);

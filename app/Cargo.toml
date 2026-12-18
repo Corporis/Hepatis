@@ -6,6 +6,11 @@ rust-version.workspace = true
 license.workspace = true
 description = "Hepatis: the menu bar app and its popup."
 
+[features]
+# Draws the popup, its preview and Settings off screen to PNGs over a sample
+# history (`snapshot.rs`): for agents and the README. A dev tool, never shipped.
+snapshot = ["gpui/test-support", "gpui_platform/test-support", "dep:image"]
+
 [[bin]]
 name = "hepatis"
 path = "src/main.rs"
@@ -20,6 +25,7 @@ async-channel = "2.5"
 global-hotkey = "0.11"
 raw-window-handle = "0.6"
 tray-icon = "0.28"
+image = { workspace = true, optional = true }
 
 [lints]
 workspace = true
