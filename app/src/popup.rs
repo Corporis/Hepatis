@@ -23,6 +23,7 @@ use hepatis_core::keys::{row_shortcuts, visible_shortcut};
 use hepatis_core::l10n::t;
 use hepatis_core::layout::Rect;
 use hepatis_core::layout::{self, Chrome, Metrics};
+use hepatis_core::pasteboard as pb;
 use hepatis_core::settings::{HighlightMatch, PinTo, Settings};
 use hepatis_core::{Effect, Target};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -82,7 +83,23 @@ pub fn height(shell: &Shell) -> f64 {
         list += SEPARATOR_HEIGHT;
     }
     let chrome = Chrome { header: header_height(app), footer: footer_height(app, metrics) };
-    layout::popup_height(list, chrome, metrics, &app.settings, app.preview_open())
+    layout::popup_height(list, chrome, metrics, &app.settings, preview_needs(shell))
+}
+
+/// What the open preview needs to show all of itself, as Maccy's does.
+fn preview_needs(shell: &Shell) -> Option<f64> {
+    let app = &shell.app;
+    let id = app.preview_open().then(|| app.selected_item()).flatten()?;
+    let item = app.history.get(id)?;
+    let image = shell.images.ready(id).map(|r| (f64::from(r.width), f64::from(r.height)));
+    let image = image.or(item.has_image().then_some((1.0, 1.0)));
+    // First and last copy, number of copies; the application, the source,
+    // and for an image its dimensions and size.
+    let lines = 3
+        + usize::from(item.application.is_some() || item.from_universal_clipboard())
+        + usize::from(item.has(pb::CORPORIS_SOURCE))
+        + if item.has_image() { 2 } else { 0 };
+    Some(layout::preview_height(image, app.settings.preview_width - 24.0, lines))
 }
 
 /// What stands in a row in place of its title.

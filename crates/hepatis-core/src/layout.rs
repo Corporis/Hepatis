@@ -65,19 +65,36 @@ pub struct Chrome {
     pub footer: f64,
 }
 
+/// How tall the preview must be to show all of itself, as Maccy's does: the
+/// toolbar, the image at the pane's width (else room for text), a line, and
+/// `lines` lines of what is known about the copy.
+pub fn preview_height(image: Option<(f64, f64)>, pane_width: f64, lines: usize) -> f64 {
+    const TOOLBAR: f64 = 23.0;
+    const GAP: f64 = 8.0;
+    const LINE: f64 = 16.0;
+    const TEXT: f64 = 200.0;
+    const BOTTOM: f64 = 12.0;
+    let body = match image {
+        Some((width, height)) if width > 0.0 => height * width.min(pane_width) / width,
+        _ => TEXT,
+    };
+    VERTICAL_PADDING + TOOLBAR + GAP + body + GAP + 1.0 + GAP + lines as f64 * LINE + BOTTOM
+}
+
 /// How tall the popup is for a list of `list` points: never less than three
-/// rows (or the preview, while it shows), never more than the user made it.
+/// rows, nor than the preview needs while it shows (`preview`), never more
+/// than the user made it.
 pub fn popup_height(
     list: f64,
     chrome: Chrome,
     metrics: Metrics,
     settings: &Settings,
-    preview_shown: bool,
+    preview: Option<f64>,
 ) -> f64 {
     let around = chrome.header + chrome.footer;
     let mut minimum = metrics.minimum_list_height() + around;
-    if preview_shown {
-        minimum = minimum.max(MINIMUM_PREVIEW_HEIGHT);
+    if let Some(needed) = preview {
+        minimum = minimum.max(MINIMUM_PREVIEW_HEIGHT.max(needed));
     }
     minimum = minimum.max(chrome.header + VERTICAL_PADDING);
     (list + around).max(minimum).min(settings.window_size.1)
@@ -302,9 +319,13 @@ mod tests {
         let settings = Settings::default();
         let metrics = Metrics::for_macos(15);
         let chrome = Chrome { header: 33.0, footer: 105.0 };
-        assert_eq!(popup_height(0.0, chrome, metrics, &settings, false), 66.0 + 138.0);
-        assert_eq!(popup_height(220.0, chrome, metrics, &settings, false), 358.0);
-        assert_eq!(popup_height(5000.0, chrome, metrics, &settings, false), 800.0);
+        assert_eq!(popup_height(0.0, chrome, metrics, &settings, None), 66.0 + 138.0);
+        assert_eq!(popup_height(220.0, chrome, metrics, &settings, None), 358.0);
+        assert_eq!(popup_height(5000.0, chrome, metrics, &settings, None), 800.0);
+        // One copy with its preview open: tall enough for all of the preview.
+        let preview = preview_height(Some((1600.0, 900.0)), 376.0, 6);
+        assert_eq!(popup_height(30.0, chrome, metrics, &settings, Some(preview)), preview);
+        assert_eq!(popup_height(30.0, chrome, metrics, &settings, Some(5000.0)), 800.0);
         assert_eq!(Metrics::for_macos(26).item_height, 24.0);
     }
 

@@ -176,9 +176,11 @@ pub fn render(
             Some(Picture::Ready(ready)) => {
                 let (w, h) = (ready.width as f32, ready.height as f32);
                 let shown = w.min(width);
+                // Clipped, never over the lines below, when the popup can grow no more.
                 div()
                     .flex_1()
                     .min_h_0()
+                    .overflow_hidden()
                     .child(
                         img(ready.full.clone())
                             .max_w(px(width))

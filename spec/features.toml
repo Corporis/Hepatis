@@ -241,7 +241,7 @@ id = "HEP-PREV-001"
 title = "Preview beside the popup: Copy extracted text, Pin, Edit and Delete, the whole text or image, application, dimensions, size, first and last copy, number of copies; opens after the delay or on its shortcut, on the left when the right has no room; the item editor changes title, key and text"
 status = "partial"
 evidence = "hepatis-core app::tests (the_preview_opens_by_itself_after_the_delay and after it, the_editor_changes_title_key_and_text, the_text_of_an_image_can_be_copied), layout::tests::a_resize_widens_the_side_being_dragged, preview::tests; app preview.rs, hepatis-macos editor.rs"
-note = "Built on a Mac in CI; not yet seen running. The popup is resized by its edges, the preview by the edge on its side; size and place are kept. The rich text warning shows from the start, not after the first change."
+note = "Seen running on 2026-12-18. The popup is resized by its edges, the preview by the edge on its side; size and place are kept. As in Maccy the preview shows whole: while it is open the popup is at least as tall as the preview needs, and an image that still does not fit is cut, never the lines under it (layout::preview_height). The rich text warning shows from the start, not after the first change."
 
 [[feature]]
 id = "HEP-ICON-001"
