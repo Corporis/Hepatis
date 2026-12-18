@@ -284,8 +284,8 @@ status = "deferred"
 note = "Out of scope for the first version."
 
 # Beyond Maccy, for the Corporis apps: where a copy came from. Hepatis keeps
-# what the copying app put on the pasteboard and never guesses; Cerebri works
-# out the rest. Shape: NewSource in Cerebri's spec/api-v1.yaml, carried as the
+# what the copying app put on the pasteboard and never guesses; Cerebri keeps
+# it as it came. Shape: NewSource in Cerebri's spec/api-v1.yaml, carried as the
 # pasteboard type dev.corporis.source (Cerebri's spec/provenance.md).
 
 [[feature]]
