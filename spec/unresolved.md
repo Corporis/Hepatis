@@ -27,6 +27,12 @@ is an assumption the code makes.
 
 ## To decide
 
+- **Sources beyond Maccy.** HEP-SOURCE-* keep where a copy came from, for
+  Cerebri. A difference from Maccy, made on purpose; needs the owner's yes,
+  as does keeping only the latest copy's source when two copies are one item.
+- **Reading a web archive in the sandbox.** It can run to tens of megabytes;
+  only its main address is wanted. Whether that is cheap enough on each copy
+  is to be measured.
 - **Sandbox: decided, on.** Hepatis goes to the Mac App Store, so it is
   sandboxed (`bundle/Hepatis.entitlements`), as Maccy is. Its data lives in
   the container; an app for the ignore list is picked through an open panel.

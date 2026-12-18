@@ -282,3 +282,32 @@ id = "HEP-INTENT-001"
 title = "Shortcuts (App Intents)"
 status = "deferred"
 note = "Out of scope for the first version."
+
+# Beyond Maccy, for the Corporis apps: where a copy came from. Hepatis keeps
+# what the copying app put on the pasteboard and never guesses; Cerebri works
+# out the rest. Shape: NewSource in Cerebri's spec/api-v1.yaml, carried as the
+# pasteboard type dev.corporis.source (Cerebri's spec/provenance.md).
+
+[[feature]]
+id = "HEP-SOURCE-001"
+title = "dev.corporis.source is kept with the copy and written back with it, so a capture from Oculi keeps where it came from"
+status = "todo"
+note = "Not in Maccy. A type beside an enabled one is stored already (capture::decide); still to test with Oculi's type. Pasting without formatting leaves it out, as it leaves out all but text and files. Like the other source types it is volatile: two copies of the same thing are one item, with the latest copy's source."
+
+[[feature]]
+id = "HEP-SOURCE-002"
+title = "Other apps' sources (Chromium's source URL, the main address of a Safari web archive, org.nspasteboard.source) become one dev.corporis.source, observed_by pasteboard"
+status = "todo"
+note = "Not in Maccy. A web archive is still not stored; only its main address is read from it."
+
+[[feature]]
+id = "HEP-SOURCE-003"
+title = "The preview shows where an item came from beside its application, and opens it"
+status = "todo"
+note = "Not in Maccy."
+
+[[feature]]
+id = "HEP-SOURCE-004"
+title = "Items can later go to Cerebri with their source"
+status = "todo"
+note = "Not in Maccy. How (a key like Oculi's ⌘D, or something else) is not decided; dev.corporis.source is what will go."
