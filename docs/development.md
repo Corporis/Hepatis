@@ -32,9 +32,9 @@ under `cargo run`.
 
 ```text
 crates/hepatis-core    what is recorded, search, pins, what each key does
-crates/hepatis-macos   AppKit through objc2: pasteboard, paste key, screens
-app/                   the GPUI popup, the menu bar icon, the shortcut
-spec/                  feature IDs, open questions, licences
+crates/hepatis-macos   AppKit through objc2: pasteboard, paste key, screens, ⌘C, hooks
+app/                   the GPUI popup, the menu bar icon, the shortcuts
+spec/                  feature IDs, open questions, licences, hooks.md
 scripts/check.py       the gate every commit passes
 ```
 
@@ -49,10 +49,18 @@ scripts/check.py       the gate every commit passes
 
 Each card is an issue under its milestone.
 
+## Keeping and hooks
+
+⌘C twice, ⇧⌘C or ⌘S in the popup keeps a copy; every executable in
+`~/Library/Application Scripts/dev.corporis.hepatis/` then gets it as JSON on
+standard input. The contract is [`spec/hooks.md`](../spec/hooks.md). To try
+one, put a script there that writes its input to a file, keep something, and
+look at Settings › Keep.
+
 ## Pictures
 
 The README's pictures are drawn by Hepatis itself, off screen, over a sample
 history: `python3 scripts/readme_media.py` (needs Pillow). It runs
 `cargo run -p hepatis --features snapshot -- --snapshot <dir>`, which an agent
-can also use on its own to see the popup, its preview and Settings without
-opening a window. Your history, pasteboard and menu bar are never touched.
+can also use on its own to see the popup, its preview, Settings, the "Kept"
+note and Settings › Keep without opening a window. Your history, pasteboard and menu bar are never touched.

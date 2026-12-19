@@ -214,6 +214,7 @@ impl History {
                 pin: None,
                 title: reading.title(settings.show_special_symbols),
                 contents: Vec::new(),
+                kept_at: None,
             };
             self.store.insert(&mut item, reading.data)?;
             let id = item.id;
@@ -386,6 +387,33 @@ impl History {
         self.store.update(&item)?;
         self.refresh_search(settings);
         Ok(())
+    }
+
+    /// Marks an item kept (HEP-KEEP-*).
+    pub fn set_kept(&mut self, id: i64, at: i64) -> Result<()> {
+        let Some(item) = self.get_mut(id) else { return Ok(()) };
+        item.kept_at = Some(at);
+        let item = item.clone();
+        self.store.update(&item)
+    }
+
+    /// The item copied last, pinned or not; with `since`, only one copied
+    /// at or after it.
+    pub fn latest_copied(&self, since: Option<i64>) -> Option<&Item> {
+        self.pinned
+            .iter()
+            .chain(&self.unpinned)
+            .filter(|item| since.is_none_or(|since| item.last_copied_at >= since))
+            .max_by_key(|item| (item.last_copied_at, item.id))
+    }
+
+    /// The store, for what the history does not hold in memory: hook runs.
+    pub fn store(&self) -> &Store {
+        &self.store
+    }
+
+    pub fn store_mut(&mut self) -> &mut Store {
+        &mut self.store
     }
 
     /// Replaces an item's contents with plain text, as the item editor

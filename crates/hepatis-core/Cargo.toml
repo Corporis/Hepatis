@@ -7,6 +7,7 @@ license.workspace = true
 description = "Clipboard history logic with no platform API and no UI toolkit."
 
 [dependencies]
+base64 = "0.23"
 image = { workspace = true }
 regex = { workspace = true }
 rusqlite = { workspace = true }

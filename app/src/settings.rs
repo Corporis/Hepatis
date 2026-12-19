@@ -1,6 +1,9 @@
 //! The settings window: Maccy's five panes — General, Storage, Appearance,
-//! Ignore, Advanced — with its labels. Every control writes through
-//! `shell::change_settings`, so a change takes effect at once.
+//! Ignore, Advanced — with its labels, and Keep, which is Hepatis's own
+//! (keep.rs). Every control writes through `shell::change_settings`, so a
+//! change takes effect at once.
+
+mod keep;
 
 use gpui::{
     AppContext, ClickEvent, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement,
@@ -27,14 +30,16 @@ const LABEL_WIDTH: f32 = 150.0;
 #[derive(Clone, Copy, PartialEq)]
 enum Pane {
     General,
+    Keep,
     Storage,
     Appearance,
     Ignore,
     Advanced,
 }
 
-const PANES: [(Pane, &str); 5] = [
+const PANES: [(Pane, &str); 6] = [
     (Pane::General, "General"),
+    (Pane::Keep, "Keep"),
     (Pane::Storage, "Storage"),
     (Pane::Appearance, "Appearance"),
     (Pane::Ignore, "Ignore"),
@@ -54,13 +59,15 @@ const IGNORE_TABS: [(IgnoreTab, &str); 3] = [
     (IgnoreTab::Regexps, "Regular expressions"),
 ];
 
-/// The four shortcuts that can be recorded.
+/// The shortcuts that can be recorded.
 #[derive(Clone, Copy, PartialEq)]
 enum Recorder {
     Open,
     Pin,
     Delete,
     Preview,
+    Keep,
+    KeepItem,
 }
 
 impl Recorder {
@@ -70,6 +77,8 @@ impl Recorder {
             Recorder::Pin => &mut settings.pin_shortcut,
             Recorder::Delete => &mut settings.delete_shortcut,
             Recorder::Preview => &mut settings.preview_shortcut,
+            Recorder::Keep => &mut settings.keep_shortcut,
+            Recorder::KeepItem => &mut settings.keep_item_shortcut,
         }
     }
 }
@@ -144,6 +153,13 @@ impl SettingsView {
             new_type: adder("com.example.type", |s, t| push_new(&mut s.ignored_types, t), cx),
             new_regexp: adder("^\\d+$", |s, t| push_new(&mut s.ignore_regexp, t), cx),
         }
+    }
+
+    /// Opened on Settings › Keep, for the snapshots.
+    #[cfg(feature = "snapshot")]
+    pub fn on_keep_pane(mut self) -> Self {
+        self.pane = Pane::Keep;
+        self
     }
 
     fn set(cx: &mut Context<Self>, change: impl FnOnce(&mut Settings)) {
@@ -830,6 +846,7 @@ impl Render for SettingsView {
         });
         let body = match self.pane {
             Pane::General => self.general(&settings, &theme, cx),
+            Pane::Keep => self.keep(&settings, &theme, cx),
             Pane::Storage => self.storage(&settings, &theme, cx),
             Pane::Appearance => self.appearance(&settings, &theme, cx),
             Pane::Ignore => self.ignore(&settings, &theme, cx),

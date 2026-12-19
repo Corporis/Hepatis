@@ -302,6 +302,8 @@ pub enum Chord {
     SelectCurrentItem,
     Close,
     TogglePreview,
+    /// Keep the highlighted item (HEP-KEEP-003; not in Maccy).
+    Keep,
     /// A modified key that means nothing to the list: a row's shortcut, or
     /// an editing key of the search field.
     Ignored,
@@ -360,6 +362,8 @@ impl Chord {
             Chord::Close
         } else if settings.preview_shortcut.matches(key, mods) {
             Chord::TogglePreview
+        } else if settings.keep_item_shortcut.matches(key, mods) {
+            Chord::Keep
         } else if mods.intersects(Mods::COMMAND | Mods::CONTROL | Mods::OPTION) {
             Chord::Ignored
         } else {

@@ -20,6 +20,8 @@ mod shell;
 mod snapshot;
 #[cfg(target_os = "macos")]
 mod theme;
+#[cfg(target_os = "macos")]
+mod toast;
 
 #[cfg(target_os = "macos")]
 fn main() {

@@ -1,5 +1,5 @@
-//! Pressing ⌘V in the app in front, which macOS allows only to apps the
-//! user has trusted under Accessibility.
+//! Pressing ⌘V, or ⌘C for the keep shortcut, in the app in front, which
+//! macOS allows only to apps the user has trusted under Accessibility.
 #![allow(unsafe_code)]
 
 use std::ffi::c_void;
@@ -18,6 +18,7 @@ unsafe extern "C" {
     );
     fn CGEventCreateKeyboardEvent(source: *mut c_void, key: u16, down: bool) -> *mut c_void;
     fn CGEventSetFlags(event: *mut c_void, flags: u64);
+    fn CGEventSetIntegerValueField(event: *mut c_void, field: u32, value: i64);
     fn CGEventPost(tap: u32, event: *mut c_void);
 }
 
@@ -65,8 +66,14 @@ const PERMIT_MOUSE_AND_SYSTEM: u32 = 1 | 4;
 const SUPPRESSION_INTERVAL: u32 = 0;
 /// ⌘, with the bit that says it is the left one.
 const COMMAND: u64 = 0x0010_0000 | 0x0000_0008;
-/// V on an ANSI keyboard.
+/// V and C on an ANSI keyboard.
 const KEY_V: u16 = 9;
+const KEY_C: u16 = 8;
+/// kCGEventSourceUserData.
+const SOURCE_USER_DATA: u32 = 42;
+/// Set on the keys Hepatis presses, so that its own ⌘C is not counted as
+/// the user's (keytap.rs).
+pub const OWN_KEYS: i64 = 0x4845_5041; // "HEPA"
 /// kUCKeyActionDisplay, kUCKeyTranslateNoDeadKeysBit.
 const DISPLAY: u16 = 3;
 const NO_DEAD_KEYS: u32 = 1;
@@ -75,6 +82,17 @@ const NO_DEAD_KEYS: u32 = 1;
 /// it: on Dvorak it is not the ANSI V. Layouts whose name ends in "⌘"
 /// switch to QWERTY while ⌘ is held, so there it is the ANSI V again.
 pub fn v_key() -> u16 {
+    key_for(b'v', KEY_V)
+}
+
+/// The key that types "c", found the same way.
+pub fn c_key() -> u16 {
+    key_for(b'c', KEY_C)
+}
+
+/// The key that types `letter` on the layout in use while ⌘ is held, or
+/// `ansi` when none does.
+fn key_for(letter: u8, ansi: u16) -> u16 {
     // SAFETY: Text Input Sources calls as their headers declare. The input
     // source is a +1 reference, released at the end; the properties belong
     // to it. The layout data is a CFData holding a UCKeyboardLayout, read
@@ -82,7 +100,7 @@ pub fn v_key() -> u16 {
     unsafe {
         let source = TISCopyCurrentKeyboardLayoutInputSource();
         if source.is_null() {
-            return KEY_V;
+            return ansi;
         }
         let name = TISGetInputSourceProperty(source, kTISPropertyLocalizedName);
         let switches =
@@ -108,14 +126,14 @@ pub fn v_key() -> u16 {
                     &mut length,
                     chars.as_mut_ptr(),
                 );
-                if status == 0 && length == 1 && chars[0] == u16::from(b'v') {
+                if status == 0 && length == 1 && chars[0] == u16::from(letter) {
                     found = Some(key);
                     break;
                 }
             }
         }
         CFRelease(source);
-        found.unwrap_or(KEY_V)
+        found.unwrap_or(ansi)
     }
 }
 
@@ -141,6 +159,15 @@ pub fn ask_to_be_trusted() {
 
 /// ⌘V down and up. Does nothing when macOS will not make the events.
 pub fn press() {
+    press_with_command(v_key());
+}
+
+/// ⌘C down and up, for the keep shortcut.
+pub fn press_copy() {
+    press_with_command(c_key());
+}
+
+fn press_with_command(key: u16) {
     // SAFETY: Core Graphics calls with the values their headers name. Every
     // object made here is checked for null and released before returning.
     unsafe {
@@ -152,11 +179,11 @@ pub fn press() {
                 SUPPRESSION_INTERVAL,
             );
         }
-        let v = v_key();
         for down in [true, false] {
-            let event = CGEventCreateKeyboardEvent(source, v, down);
+            let event = CGEventCreateKeyboardEvent(source, key, down);
             if !event.is_null() {
                 CGEventSetFlags(event, COMMAND);
+                CGEventSetIntegerValueField(event, SOURCE_USER_DATA, OWN_KEYS);
                 CGEventPost(SESSION_EVENT_TAP, event);
                 CFRelease(event);
             }

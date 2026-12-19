@@ -24,13 +24,20 @@
 ## Copy now, paste whenever
 
 Hepatis lives in the menu bar and keeps what you copy: text, rich text, images,
-files and colours. Press **⇧⌘C**, and the history opens under the pointer.
+files and colours. Press **⇧⌘V**, and the history opens under the pointer.
 Press **⌘1** to **⌘9** for the latest copies, **Enter** to copy one back, or
 **⌥Enter** to paste it straight into the app in front.
 
 <p align="center">
   <img src="docs/media/popup.png" alt="The popup: a pinned command at the top, then recent copies of text, a chart, a link, Chinese text and a colour" width="520" />
 </p>
+
+## Keep what matters
+
+Press **⌘C twice**, or **⇧⌘C**, and what you copied is kept: a note beside the
+pointer says so, and **⌘Z** takes it back for three seconds. Keeping hands the
+copy, with where it came from, to the programs you installed for it, such as
+[Cerebri](https://github.com/Corporis/Cerebri), which files it in your library.
 
 ## Find it by typing
 
@@ -56,7 +63,7 @@ with a click.
 
 ## Private by default
 
-- **Nothing leaves your Mac.** The history is a file on your disk, and Hepatis has no network access at all.
+- **Nothing leaves your Mac.** The history is a file on your disk, and Hepatis has no network access at all. A copy you keep goes only to the hooks you install.
 - **Passwords are never recorded.** Copies that password managers mark as concealed or transient are skipped, and you can ignore any app or type.
 - **Sandboxed**, as an App Store app must be.
 - **Open source.** MIT, written natively in Rust with [GPUI](https://www.gpui.rs).
@@ -69,7 +76,10 @@ with a click.
 
 | Key | Does |
 |---|---|
-| ⇧⌘C | Open the history (global) |
+| ⇧⌘V | Open the history (global) |
+| ⌘C twice · ⇧⌘C | Keep what you copy (global) |
+| ⌘S | Keep the highlighted item |
+| ⌘Z | Take a keep back, while "Kept" shows |
 | Type | Search |
 | ⌘1 … ⌘9 | Copy that item |
 | Enter · ⌥Enter | Copy · paste into the app in front |

@@ -205,6 +205,35 @@ const ZH_HANS: &[(&str, &str)] = &[
     ("type to search…", "输入以搜索…"),
     ("Space", "空格"),
     ("bytes", "字节"),
+    ("Keep", "保留"),
+    ("Kept", "已保留"),
+    ("⌘Z to undo", "⌘Z 撤销"),
+    ("Image", "图片"),
+    ("Keep:", "保留："),
+    ("In the popup:", "在弹窗中："),
+    ("Keep with ⌘C pressed twice", "连按两次 ⌘C 保留"),
+    (
+        "Hepatis needs Input Monitoring to see ⌘C. It looks at ⌘C and nothing else.",
+        "Hepatis 需要“输入监控”权限才能看到 ⌘C。它只看 ⌘C，不看别的。",
+    ),
+    ("Open Input Monitoring", "打开“输入监控”"),
+    ("No hooks yet.", "还没有钩子。"),
+    ("Open Folder", "打开文件夹"),
+    (
+        "Copy and keep with the shortcut, or press ⌘C twice. For 3 seconds, ⌘Z takes it back.",
+        "用快捷键复制并保留，或连按两次 ⌘C。3 秒内按 ⌘Z 可以撤销。",
+    ),
+    ("Hooks:", "钩子："),
+    (
+        "Each program in this folder gets every kept copy. Other apps put theirs here when you connect them.",
+        "这个文件夹里的每个程序都会收到每一条保留的内容。其他应用在你连接它们时会把自己的钩子放到这里。",
+    ),
+    ("Recent:", "最近："),
+    ("Waiting", "等待中"),
+    ("Will try again", "稍后重试"),
+    ("Failed", "失败"),
+    ("Retry", "重试"),
+    ("Discard", "丢弃"),
 ];
 
 const ZH_HANT: &[(&str, &str)] = &[
@@ -354,6 +383,35 @@ const ZH_HANT: &[(&str, &str)] = &[
     ("type to search…", "輸入以搜尋…"),
     ("Space", "空格"),
     ("bytes", "位元組"),
+    ("Keep", "保留"),
+    ("Kept", "已保留"),
+    ("⌘Z to undo", "⌘Z 還原"),
+    ("Image", "圖片"),
+    ("Keep:", "保留："),
+    ("In the popup:", "在彈出視窗中："),
+    ("Keep with ⌘C pressed twice", "連按兩次 ⌘C 保留"),
+    (
+        "Hepatis needs Input Monitoring to see ⌘C. It looks at ⌘C and nothing else.",
+        "Hepatis 需要「輸入監控」權限才能看到 ⌘C。它只看 ⌘C，不看別的。",
+    ),
+    ("Open Input Monitoring", "打開「輸入監控」"),
+    ("No hooks yet.", "還沒有掛鉤。"),
+    ("Open Folder", "打開檔案夾"),
+    (
+        "Copy and keep with the shortcut, or press ⌘C twice. For 3 seconds, ⌘Z takes it back.",
+        "用快速鍵拷貝並保留，或連按兩次 ⌘C。3 秒內按 ⌘Z 可以還原。",
+    ),
+    ("Hooks:", "掛鉤："),
+    (
+        "Each program in this folder gets every kept copy. Other apps put theirs here when you connect them.",
+        "這個檔案夾裡的每個程式都會收到每一則保留的內容。其他 App 在你連接它們時會把自己的掛鉤放到這裡。",
+    ),
+    ("Recent:", "最近："),
+    ("Waiting", "等待中"),
+    ("Will try again", "稍後重試"),
+    ("Failed", "失敗"),
+    ("Retry", "重試"),
+    ("Discard", "丟棄"),
 ];
 #[cfg(test)]
 mod tests {

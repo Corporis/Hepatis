@@ -51,6 +51,8 @@ pub struct Item {
     pub pin: Option<String>,
     pub title: String,
     pub contents: Vec<Content>,
+    /// When the user kept it (HEP-KEEP-*), Unix milliseconds.
+    pub kept_at: Option<i64>,
 }
 
 impl Item {
@@ -212,7 +214,7 @@ pub fn title_of(text: &str, show_special_symbols: bool) -> String {
 }
 
 /// `%41` → `A`. Bytes that do not decode to UTF-8 leave the text as it was.
-fn percent_decode(text: &str) -> String {
+pub(crate) fn percent_decode(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -279,6 +281,7 @@ mod tests {
             pin: None,
             title: String::new(),
             contents,
+            kept_at: None,
         }
     }
 

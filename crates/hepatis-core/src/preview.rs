@@ -83,6 +83,7 @@ mod tests {
             pin: None,
             title: String::new(),
             contents: Vec::new(),
+            kept_at: None,
         };
         assert_eq!(
             hints(&item, &settings, true),

@@ -7,9 +7,14 @@ use crate::settings::Settings;
 const SUPPORTED: &str = "bcdefghijklmnoprstuxy[];'./-=\\";
 
 /// The keys an item may be pinned to: the supported ones, less whatever the
-/// delete, pin and preview shortcuts sit on.
+/// delete, pin, preview and keep shortcuts sit on.
 pub fn supported(settings: &Settings) -> Vec<String> {
-    let taken = [settings.delete_shortcut, settings.pin_shortcut, settings.preview_shortcut];
+    let taken = [
+        settings.delete_shortcut,
+        settings.pin_shortcut,
+        settings.preview_shortcut,
+        settings.keep_item_shortcut,
+    ];
     let taken: Vec<char> = taken
         .iter()
         .filter_map(|s| match s.key {
@@ -71,12 +76,13 @@ mod tests {
     #[test]
     fn reserved_letters_and_the_shortcut_keys_are_not_offered() {
         let keys = supported(&Settings::default());
-        for reserved in ["a", "q", "v", "w", "z", "p"] {
+        // ⌘S keeps (HEP-KEEP-003), so s is not offered either.
+        for reserved in ["a", "q", "v", "w", "z", "p", "s"] {
             assert!(!keys.contains(&reserved.to_string()), "{reserved}");
         }
         assert!(keys.contains(&"b".to_string()));
         assert!(keys.contains(&"\\".to_string()));
-        assert_eq!(keys.len(), 29);
+        assert_eq!(keys.len(), 28);
     }
 
     #[test]

@@ -10,7 +10,7 @@ description = "Hepatis on the Mac: the pasteboard, the paste key, the desktop ar
 hepatis-core = { workspace = true }
 block2 = "0.6"
 objc2 = "0.6"
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSAttributedString", "NSBundle", "NSData", "NSDate", "NSDateFormatter", "NSError", "NSFormatter", "NSGeometry", "NSProcessInfo", "NSString", "NSURL"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSArray", "NSAttributedString", "NSBundle", "NSData", "NSDate", "NSDateFormatter", "NSEnumerator", "NSError", "NSFileHandle", "NSFileManager", "NSFormatter", "NSGeometry", "NSPathUtilities", "NSProcessInfo", "NSString", "NSURL", "NSUserScriptTask"] }
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSColor", "NSColorSpace", "NSGraphics", "NSResponder", "NSView", "NSWindow", "NSPasteboard", "NSPasteboardItem", "NSRunningApplication", "NSScreen", "NSWorkspace"] }
 
 [lints]

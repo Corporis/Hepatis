@@ -10,6 +10,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use thiserror::Error;
 
 use crate::item::{Content, Data, Hash, Item};
+use crate::keep::{Outcome, retry_after_ms};
 
 #[derive(Debug, Error)]
 pub enum StoreError {
@@ -23,7 +24,8 @@ pub type Result<T> = std::result::Result<T, StoreError>;
 
 /// Each entry takes the schema one version further. Never edit one that has
 /// shipped; add the next.
-const MIGRATIONS: [&str; 1] = ["
+const MIGRATIONS: [&str; 2] = [
+    "
     CREATE TABLE items (
         id               INTEGER PRIMARY KEY AUTOINCREMENT,
         application      TEXT,
@@ -41,7 +43,84 @@ const MIGRATIONS: [&str; 1] = ["
         data    BLOB NOT NULL,
         PRIMARY KEY (item_id, position)
     );
-"];
+",
+    // Keeping (HEP-KEEP-*): when an item was kept, and each hook run with
+    // its own copy of what it sends, so that clearing leaves it.
+    "
+    ALTER TABLE items ADD COLUMN kept_at INTEGER;
+    CREATE TABLE runs (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        hook       TEXT NOT NULL,
+        title      TEXT NOT NULL,
+        payload    BLOB NOT NULL,
+        state      TEXT NOT NULL,
+        attempts   INTEGER NOT NULL,
+        created_at INTEGER NOT NULL,
+        next_at    INTEGER NOT NULL,
+        message    TEXT
+    );
+",
+];
+
+/// Finished runs kept to be shown; older ones go.
+const FINISHED_RUNS_KEPT: i64 = 100;
+
+/// Where a hook run stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunState {
+    Waiting,
+    Done,
+    Failed,
+}
+
+impl RunState {
+    fn as_str(self) -> &'static str {
+        match self {
+            RunState::Waiting => "waiting",
+            RunState::Done => "done",
+            RunState::Failed => "failed",
+        }
+    }
+
+    fn parse(text: &str) -> RunState {
+        match text {
+            "done" => RunState::Done,
+            "failed" => RunState::Failed,
+            _ => RunState::Waiting,
+        }
+    }
+}
+
+/// One hook run for one kept item.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Run {
+    pub id: i64,
+    pub hook: String,
+    /// The kept item's title, to say which it was.
+    pub title: String,
+    pub state: RunState,
+    pub attempts: u32,
+    pub created_at: i64,
+    /// When a waiting run is tried next, Unix milliseconds.
+    pub next_at: i64,
+    /// The last line a failed hook wrote to its standard error.
+    pub message: Option<String>,
+}
+
+const RUN_COLUMNS: &str = "id, hook, title, state, attempts, created_at, next_at, message";
+
+fn run_of(row: &rusqlite::Row<'_>) -> rusqlite::Result<Run> {
+    Ok(Run {
+        id: row.get(0)?,
+        hook: row.get(1)?,
+        title: row.get(2)?,
+        state: RunState::parse(&row.get::<_, String>(3)?),
+        attempts: row.get(4)?,
+        created_at: row.get(5)?,
+        next_at: row.get(6)?,
+        message: row.get(7)?,
+    })
+}
 
 pub struct Store {
     db: Connection,
@@ -87,7 +166,8 @@ impl Store {
         let mut items: Vec<Item> = self
             .db
             .prepare(
-                "SELECT id, application, first_copied_at, last_copied_at, number_of_copies, pin, title
+                "SELECT id, application, first_copied_at, last_copied_at, number_of_copies, pin, title,
+                        kept_at
                  FROM items ORDER BY id",
             )?
             .query_map([], |row| {
@@ -100,6 +180,7 @@ impl Store {
                     pin: row.get(5)?,
                     title: row.get(6)?,
                     contents: Vec::new(),
+                    kept_at: row.get(7)?,
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;
@@ -124,15 +205,17 @@ impl Store {
     pub fn insert(&mut self, item: &mut Item, data: &[Data]) -> Result<()> {
         let tx = self.db.transaction()?;
         tx.execute(
-            "INSERT INTO items (application, first_copied_at, last_copied_at, number_of_copies, pin, title)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            "INSERT INTO items (application, first_copied_at, last_copied_at, number_of_copies, pin, title,
+                                kept_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![
                 item.application,
                 item.first_copied_at,
                 item.last_copied_at,
                 item.number_of_copies,
                 item.pin,
-                item.title
+                item.title,
+                item.kept_at
             ],
         )?;
         item.id = tx.last_insert_rowid();
@@ -146,7 +229,7 @@ impl Store {
     pub fn update(&mut self, item: &Item) -> Result<()> {
         self.db.execute(
             "UPDATE items SET application = ?2, first_copied_at = ?3, last_copied_at = ?4,
-                 number_of_copies = ?5, pin = ?6, title = ?7 WHERE id = ?1",
+                 number_of_copies = ?5, pin = ?6, title = ?7, kept_at = ?8 WHERE id = ?1",
             params![
                 item.id,
                 item.application,
@@ -154,7 +237,8 @@ impl Store {
                 item.last_copied_at,
                 item.number_of_copies,
                 item.pin,
-                item.title
+                item.title,
+                item.kept_at
             ],
         )?;
         Ok(())
@@ -236,6 +320,88 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    // Hook runs (spec/hooks.md). The history never reads them.
+
+    /// A run that waits to be tried now, carrying what it sends.
+    pub fn add_run(&mut self, hook: &str, title: &str, payload: &[u8], now: i64) -> Result<i64> {
+        self.db.execute(
+            "INSERT INTO runs (hook, title, payload, state, attempts, created_at, next_at)
+             VALUES (?1, ?2, ?3, 'waiting', 0, ?4, ?4)",
+            params![hook, title, payload, now],
+        )?;
+        Ok(self.db.last_insert_rowid())
+    }
+
+    /// The waiting runs whose time has come, oldest first, with what they send.
+    pub fn due_runs(&self, now: i64) -> Result<Vec<(Run, Vec<u8>)>> {
+        let sql = format!(
+            "SELECT {RUN_COLUMNS}, payload FROM runs
+             WHERE state = 'waiting' AND next_at <= ?1 ORDER BY id"
+        );
+        let mut statement = self.db.prepare(&sql)?;
+        let rows = statement.query_map([now], |row| Ok((run_of(row)?, row.get(8)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// When the next waiting run is due, if any.
+    pub fn next_run_at(&self) -> Result<Option<i64>> {
+        Ok(self.db.query_row(
+            "SELECT min(next_at) FROM runs WHERE state = 'waiting'",
+            [],
+            |row| row.get(0),
+        )?)
+    }
+
+    /// Records how a run ended. A finished run lets go of what it sent.
+    pub fn finish_run(&mut self, id: i64, outcome: &Outcome, now: i64) -> Result<()> {
+        let attempts: u32 =
+            self.db.query_row("SELECT attempts FROM runs WHERE id = ?1", [id], |row| row.get(0))?;
+        let attempts = attempts + 1;
+        match outcome {
+            Outcome::Done => self.db.execute(
+                "UPDATE runs SET state = 'done', attempts = ?2, payload = x'', message = NULL
+                 WHERE id = ?1",
+                params![id, attempts],
+            )?,
+            Outcome::Retry => self.db.execute(
+                "UPDATE runs SET attempts = ?2, next_at = ?3 WHERE id = ?1",
+                params![id, attempts, now + retry_after_ms(attempts)],
+            )?,
+            Outcome::Failed(message) => self.db.execute(
+                "UPDATE runs SET state = 'failed', attempts = ?2, message = ?3 WHERE id = ?1",
+                params![id, attempts, message],
+            )?,
+        };
+        self.db.execute(
+            "DELETE FROM runs WHERE state = 'done' AND id NOT IN
+               (SELECT id FROM runs WHERE state = 'done' ORDER BY id DESC LIMIT ?1)",
+            [FINISHED_RUNS_KEPT],
+        )?;
+        Ok(())
+    }
+
+    /// The latest runs, newest first.
+    pub fn runs(&self, limit: usize) -> Result<Vec<Run>> {
+        let sql = format!("SELECT {RUN_COLUMNS} FROM runs ORDER BY id DESC LIMIT ?1");
+        let mut statement = self.db.prepare(&sql)?;
+        let rows = statement.query_map([limit as i64], run_of)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// A failed or waiting run is tried again now.
+    pub fn retry_run(&mut self, id: i64, now: i64) -> Result<()> {
+        self.db.execute(
+            "UPDATE runs SET state = ?2, next_at = ?3 WHERE id = ?1 AND state != 'done'",
+            params![id, RunState::Waiting.as_str(), now],
+        )?;
+        Ok(())
+    }
+
+    pub fn discard_run(&mut self, id: i64) -> Result<()> {
+        self.db.execute("DELETE FROM runs WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
     /// The file's size as the Storage pane shows it, in bytes.
     pub fn size(&self) -> Result<u64> {
         let pages: u64 = self.db.query_row("PRAGMA page_count", [], |row| row.get(0))?;
@@ -270,6 +436,7 @@ mod tests {
             pin: None,
             title: title.into(),
             contents: Vec::new(),
+            kept_at: None,
         }
     }
 
@@ -353,5 +520,99 @@ mod tests {
         let db = Connection::open_in_memory().unwrap();
         db.pragma_update(None, "user_version", 99).unwrap();
         assert!(matches!(Store::prepare(db), Err(StoreError::Newer(99))));
+    }
+
+    #[test]
+    fn a_history_from_before_keeping_gains_it() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(MIGRATIONS[0]).unwrap();
+        db.pragma_update(None, "user_version", 1).unwrap();
+        db.execute(
+            "INSERT INTO items (application, first_copied_at, last_copied_at, number_of_copies, title)
+             VALUES (NULL, 1, 2, 1, 'old')",
+            [],
+        )
+        .unwrap();
+        let store = Store::prepare(db).unwrap();
+        let items = store.load().unwrap();
+        assert_eq!(items[0].title, "old");
+        assert_eq!(items[0].kept_at, None);
+        assert!(store.runs(10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_kept_time_is_stored() {
+        let mut store = Store::in_memory().unwrap();
+        let mut item = new_item("a");
+        store.insert(&mut item, &[Data::new(pb::STRING, "a")]).unwrap();
+        item.kept_at = Some(42);
+        store.update(&item).unwrap();
+        assert_eq!(store.load().unwrap()[0].kept_at, Some(42));
+    }
+
+    #[test]
+    fn a_run_waits_until_it_is_done() {
+        let mut store = Store::in_memory().unwrap();
+        let id = store.add_run("cerebri", "a title", b"{}", 1_000).unwrap();
+        assert_eq!(store.next_run_at().unwrap(), Some(1_000));
+        let due = store.due_runs(1_000).unwrap();
+        assert_eq!(due.len(), 1);
+        assert_eq!(due[0].0.hook, "cerebri");
+        assert_eq!(due[0].0.state, RunState::Waiting);
+        assert_eq!(due[0].1, b"{}");
+        assert!(store.due_runs(999).unwrap().is_empty());
+
+        store.finish_run(id, &Outcome::Done, 1_100).unwrap();
+        let run = &store.runs(10).unwrap()[0];
+        assert_eq!((run.state, run.attempts), (RunState::Done, 1));
+        assert!(store.due_runs(i64::MAX).unwrap().is_empty());
+        assert_eq!(store.next_run_at().unwrap(), None);
+    }
+
+    #[test]
+    fn a_run_that_asks_is_tried_again_later() {
+        let mut store = Store::in_memory().unwrap();
+        let id = store.add_run("h", "t", b"x", 0).unwrap();
+        store.finish_run(id, &Outcome::Retry, 5_000).unwrap();
+        assert_eq!(store.next_run_at().unwrap(), Some(15_000));
+        store.finish_run(id, &Outcome::Retry, 15_000).unwrap();
+        assert_eq!(store.next_run_at().unwrap(), Some(45_000));
+        let (run, payload) = store.due_runs(45_000).unwrap().remove(0);
+        assert_eq!((run.attempts, payload), (2, b"x".to_vec()));
+    }
+
+    #[test]
+    fn a_failed_run_says_why_and_can_be_tried_again_or_discarded() {
+        let mut store = Store::in_memory().unwrap();
+        let id = store.add_run("h", "t", b"x", 0).unwrap();
+        store.finish_run(id, &Outcome::Failed("no token".into()), 10).unwrap();
+        let run = store.runs(10).unwrap().remove(0);
+        assert_eq!(run.state, RunState::Failed);
+        assert_eq!(run.message.as_deref(), Some("no token"));
+        assert!(store.due_runs(i64::MAX).unwrap().is_empty());
+        store.retry_run(id, 20).unwrap();
+        assert_eq!(store.due_runs(20).unwrap()[0].1, b"x");
+        store.discard_run(id).unwrap();
+        assert!(store.runs(10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn clearing_the_history_leaves_the_runs() {
+        let mut store = Store::in_memory().unwrap();
+        store.add_run("h", "t", b"x", 0).unwrap();
+        store.delete_all().unwrap();
+        assert_eq!(store.due_runs(0).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn only_the_latest_finished_runs_are_kept() {
+        let mut store = Store::in_memory().unwrap();
+        for n in 0..(FINISHED_RUNS_KEPT + 5) {
+            let id = store.add_run("h", &n.to_string(), b"x", 0).unwrap();
+            store.finish_run(id, &Outcome::Done, 0).unwrap();
+        }
+        let runs = store.runs(1000).unwrap();
+        assert_eq!(runs.len() as i64, FINISHED_RUNS_KEPT);
+        assert_eq!(runs[0].title, (FINISHED_RUNS_KEPT + 4).to_string());
     }
 }

@@ -1,12 +1,13 @@
-//! The running app: the menu bar icon, the system-wide shortcut, the watch
-//! on the pasteboard, and the hands that carry out what the core decides.
+//! The running app: the menu bar icon, the system-wide shortcuts, the watch
+//! on the pasteboard and on ⌘C, the hooks, and the hands that carry out
+//! what the core decides.
 
 use std::ffi::c_void;
 use std::path::PathBuf;
 use std::ptr::NonNull;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use global_hotkey::hotkey::HotKey;
+use global_hotkey::hotkey::{Code, HotKey, Modifiers};
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use gpui::{
     ActivationPolicy, App, AppContext, Bounds, Global, TitlebarOptions, WindowBackgroundAppearance,
@@ -15,26 +16,50 @@ use gpui::{
 use hepatis_core::app::EditorContent;
 use hepatis_core::capture::{self, Decision};
 use hepatis_core::footer::{CLEAR_CONFIRMATION, Entry};
-use hepatis_core::item::Reading;
+use hepatis_core::item::{Data, Reading};
+use hepatis_core::keep::{self, Intent, Outcome};
+use hepatis_core::keys::Shortcut;
 use hepatis_core::l10n::{self, t};
 use hepatis_core::layout::{self, Metrics, Size, Surroundings};
 use hepatis_core::pasteboard as pb;
 use hepatis_core::settings::PopupPosition;
 use hepatis_core::source;
 use hepatis_core::{Effect, History, Settings, Store};
-use hepatis_macos::{alert, desktop, editor, paste, pasteboard, status, system, text, vision};
+use hepatis_macos::{
+    alert, desktop, editor, hooks, keytap, paste, pasteboard, status, system, text, vision,
+};
 use tray_icon::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
 use crate::hotkey;
 use crate::images::{Icons, Images, Symbols};
 use crate::popup::{self, Popup};
 use crate::settings::SettingsView;
+use crate::toast::KeptNote;
 
 const ABOUT_URL: &str = "https://github.com/Corporis/hepatis";
 
 enum Command {
-    Hotkey,
+    /// A system-wide shortcut, by its id.
+    Hotkey(u32),
     TrayClick,
+    /// ⌘C went down anywhere, at this time.
+    CopyKey(i64),
+}
+
+/// How often waiting hooks are looked at, and the ⌘C watch is set right.
+const TICK: Duration = Duration::from_secs(5);
+/// After ⌘C, how long to wait for the copy to reach the pasteboard.
+const COPY_WAIT: Duration = Duration::from_millis(50);
+const COPY_WAIT_STEPS: u32 = 16;
+
+/// The system-wide shortcuts registered now, to tell them apart and take
+/// them back when they change.
+#[derive(Default)]
+struct Bound {
+    popup: Option<HotKey>,
+    keep: Option<HotKey>,
+    /// ⌘Z, only while "Kept" shows.
+    undo: Option<HotKey>,
 }
 
 pub struct Shell {
@@ -49,9 +74,15 @@ pub struct Shell {
     /// None only while drawing snapshots, off screen.
     tray: Option<TrayIcon>,
     hotkeys: Option<GlobalHotKeyManager>,
-    /// The shortcut registered now, to take back when it changes.
-    hotkey: Option<HotKey>,
+    bound: Bound,
     settings: Option<WindowHandle<SettingsView>>,
+    /// The "Kept" note, and the keep it shows.
+    kept_note: Option<(WindowHandle<KeptNote>, u64)>,
+    /// None only while drawing snapshots.
+    commands: Option<async_channel::Sender<Command>>,
+    watching_copy: bool,
+    hooks_running: bool,
+    pub hook_folder: PathBuf,
     pub images: Images,
     pub icons: Icons,
     pub symbols: Symbols,
@@ -74,8 +105,13 @@ pub(crate) fn headless(app: hepatis_core::App, dir: &std::path::Path) -> Shell {
         change_count: 0,
         tray: None,
         hotkeys: None,
-        hotkey: None,
+        bound: Bound::default(),
         settings: None,
+        kept_note: None,
+        commands: None,
+        watching_copy: false,
+        hooks_running: false,
+        hook_folder: dir.join("hooks"),
         images: Images::default(),
         icons: Icons::default(),
         symbols: Symbols::default(),
@@ -128,6 +164,28 @@ pub(crate) mod drive {
             app.rows().iter().find(|row| row.item.title.starts_with(text)).map(|row| row.item.id);
         if let Some(id) = id {
             let _ = app.history.toggle_pin(id, &mut app.settings, &mut |_| 0);
+        }
+    }
+
+    /// The item whose title starts with `text`.
+    pub fn kept_note(cx: &mut App, text: &str) -> Option<i64> {
+        let app = &shell(cx).app;
+        app.rows().iter().find(|row| row.item.title.starts_with(text)).map(|row| row.item.id)
+    }
+
+    /// Keeps the item whose title starts with `text` for the hook "cerebri":
+    /// `done` as it went, otherwise as one that asked to be tried again.
+    pub fn keep(cx: &mut App, text: &str, done: bool) {
+        use hepatis_core::keep::Outcome;
+        let Some(id) = kept_note(cx, text) else { return };
+        let history = &mut shell(cx).app.history;
+        let now = 1_797_600_000_000;
+        let _ = history.set_kept(id, now);
+        let title = history.get(id).map(|item| item.title.clone()).unwrap_or_default();
+        let store = history.store_mut();
+        if let Ok(run) = store.add_run("cerebri", &title, b"{}", now) {
+            let outcome = if done { Outcome::Done } else { Outcome::Retry };
+            let _ = store.finish_run(run, &outcome, now);
         }
     }
 
@@ -200,7 +258,7 @@ pub fn run() {
                 return;
             }
         };
-        let (hotkeys, hotkey) = register_hotkey(&app.settings, commands.clone());
+        let (hotkeys, bound) = register_hotkeys(&app.settings, commands.clone());
         cx.set_global(Shell {
             app,
             metrics: Metrics::for_macos(desktop::os_major()),
@@ -212,24 +270,46 @@ pub fn run() {
             change_count: pasteboard::change_count(),
             tray: Some(tray),
             hotkeys,
-            hotkey,
+            bound,
             settings: None,
+            kept_note: None,
+            commands: Some(commands.clone()),
+            watching_copy: false,
+            hooks_running: false,
+            hook_folder: hooks::folder(),
             images: Images::default(),
             icons: Icons::default(),
             symbols: Symbols::default(),
             source_open: None,
         });
         update_tray(cx);
+        // macOS asks for Input Monitoring once; System Settings decides after.
+        if shell(cx).app.settings.keep_on_double_copy && !keytap::allowed() {
+            keytap::ask();
+        }
+        sync_copy_watch(cx);
 
         cx.spawn(async move |cx| {
             while let Ok(command) = receiver.recv().await {
                 cx.update(|cx| {
                     let effects = match command {
-                        Command::Hotkey => hotkey_pressed(cx),
+                        Command::Hotkey(id) => hotkey_command(id, cx),
                         Command::TrayClick => shell(cx).app.status_item_clicked(desktop::mods()),
+                        Command::CopyKey(at) => shell(cx).app.copy_key_pressed(at),
                     };
                     perform(effects, cx);
                 });
+            }
+        })
+        .detach();
+
+        cx.spawn(async move |cx| {
+            loop {
+                cx.update(|cx| {
+                    sync_copy_watch(cx);
+                    run_due_hooks(cx);
+                });
+                cx.background_executor().timer(TICK).await;
             }
         })
         .detach();
@@ -256,45 +336,84 @@ fn hotkey_pressed(cx: &mut App) -> Vec<Effect> {
     shell.app.key_down(shortcut.key, shortcut.mods).unwrap_or_default()
 }
 
-fn register_hotkey(
+/// Which shortcut was pressed: the popup's, keep, or ⌘Z after a keep.
+fn hotkey_command(id: u32, cx: &mut App) -> Vec<Effect> {
+    let is = |key: Option<HotKey>| key.is_some_and(|key| key.id() == id);
+    let bound = &shell(cx).bound;
+    let (popup, keep, undo) = (is(bound.popup), is(bound.keep), is(bound.undo));
+    if popup {
+        hotkey_pressed(cx)
+    } else if keep {
+        shell(cx).app.keep_shortcut_pressed(now_ms())
+    } else if undo {
+        shell(cx).app.undo_keep()
+    } else {
+        Vec::new()
+    }
+}
+
+fn register_hotkeys(
     settings: &Settings,
     commands: async_channel::Sender<Command>,
-) -> (Option<GlobalHotKeyManager>, Option<HotKey>) {
+) -> (Option<GlobalHotKeyManager>, Bound) {
     let manager = GlobalHotKeyManager::new()
         .inspect_err(|error| eprintln!("hepatis: no system-wide shortcut: {error}"))
         .ok();
-    // Hepatis registers one shortcut, so any press is that one.
     GlobalHotKeyEvent::set_event_handler(Some(move |event: GlobalHotKeyEvent| {
         if event.state() == HotKeyState::Pressed {
-            let _ = commands.try_send(Command::Hotkey);
+            let _ = commands.try_send(Command::Hotkey(event.id()));
         }
     }));
-    let key = manager.as_ref().and_then(|manager| bind(manager, settings));
-    (manager, key)
+    let bound = Bound {
+        popup: manager.as_ref().and_then(|m| bind(m, settings.popup_shortcut)),
+        keep: manager.as_ref().and_then(|m| bind(m, settings.keep_shortcut)),
+        undo: None,
+    };
+    (manager, bound)
 }
 
-fn bind(manager: &GlobalHotKeyManager, settings: &Settings) -> Option<HotKey> {
-    let Some(key) = hotkey::global(settings.popup_shortcut) else {
-        eprintln!("hepatis: {} cannot be a system-wide shortcut", settings.popup_shortcut);
+fn bind(manager: &GlobalHotKeyManager, shortcut: Shortcut) -> Option<HotKey> {
+    let Some(key) = hotkey::global(shortcut) else {
+        eprintln!("hepatis: {shortcut} cannot be a system-wide shortcut");
         return None;
     };
+    register(manager, key, &shortcut.to_string())
+}
+
+fn register(manager: &GlobalHotKeyManager, key: HotKey, name: &str) -> Option<HotKey> {
     manager
         .register(key)
-        .inspect_err(|error| {
-            eprintln!("hepatis: cannot register {}: {error}", settings.popup_shortcut)
-        })
+        .inspect_err(|error| eprintln!("hepatis: cannot register {name}: {error}"))
         .ok()
         .map(|()| key)
 }
 
-/// The popup shortcut was changed in the settings.
+/// The popup or keep shortcut was changed in the settings.
 fn rebind(cx: &mut App) {
     let shell = shell(cx);
     let Some(manager) = &shell.hotkeys else { return };
-    if let Some(old) = shell.hotkey.take() {
+    for old in [shell.bound.popup.take(), shell.bound.keep.take()].into_iter().flatten() {
         let _ = manager.unregister(old);
     }
-    shell.hotkey = bind(manager, &shell.app.settings);
+    shell.bound.popup = bind(manager, shell.app.settings.popup_shortcut);
+    shell.bound.keep = bind(manager, shell.app.settings.keep_shortcut);
+}
+
+/// ⌘Z takes a keep back, system-wide, only while "Kept" shows.
+fn bind_undo(cx: &mut App, on: bool) {
+    let shell = shell(cx);
+    let Some(manager) = &shell.hotkeys else { return };
+    match (on, shell.bound.undo) {
+        (true, None) => {
+            let key = HotKey::new(Some(Modifiers::META), Code::KeyZ);
+            shell.bound.undo = register(manager, key, "⌘Z");
+        }
+        (false, Some(key)) => {
+            let _ = manager.unregister(key);
+            shell.bound.undo = None;
+        }
+        _ => {}
+    }
 }
 
 /// Changes the settings as the settings window asks, and lets the
@@ -304,6 +423,7 @@ pub fn change_settings(cx: &mut App, change: impl FnOnce(&mut Settings)) {
     change(&mut new);
     let effects = shell(cx).app.apply_settings(new);
     perform(effects, cx);
+    sync_copy_watch(cx);
 }
 
 fn open_settings(cx: &mut App) {
@@ -426,15 +546,7 @@ fn poll(cx: &mut App) {
             data.extend(source::from_pasteboard(&data, archive_url.as_deref(), now_ms()));
         }
         if !data.is_empty() {
-            // Rich text is turned into plain only when it has to title the item.
-            let has_text = data.iter().any(|d| d.kind == pb::STRING);
-            let plain = |kind: &str, read: fn(&[u8]) -> Option<String>| {
-                (!has_text)
-                    .then(|| data.iter().find(|d| d.kind == kind))
-                    .flatten()
-                    .and_then(|d| read(&d.bytes))
-            };
-            let (rtf, html) = (plain(pb::RTF, text::of_rtf), plain(pb::HTML, text::of_html));
+            let (rtf, html) = rich_texts(&data);
             let reading =
                 Reading { data: &data, rtf_text: rtf.as_deref(), html_text: html.as_deref() };
             match shell.app.copied(&reading, snapshot.source_app, count, now_ms()) {
@@ -458,6 +570,19 @@ fn poll(cx: &mut App) {
     }
     update_tray(cx);
     refresh(cx);
+}
+
+/// The plain text of the rich text and HTML, read only when there is no
+/// plain text of its own: it is what titles the item, and what a hook gets.
+fn rich_texts(data: &[Data]) -> (Option<String>, Option<String>) {
+    let has_text = data.iter().any(|d| d.kind == pb::STRING);
+    let plain = |kind: &str, read: fn(&[u8]) -> Option<String>| {
+        (!has_text)
+            .then(|| data.iter().find(|d| d.kind == kind))
+            .flatten()
+            .and_then(|d| read(&d.bytes))
+    };
+    (plain(pb::RTF, text::of_rtf), plain(pb::HTML, text::of_html))
 }
 
 fn save_settings(cx: &mut App) {
@@ -532,6 +657,10 @@ pub fn perform(effects: Vec<Effect>, cx: &mut App) {
                 .detach();
             }
             Effect::SaveSettings => save_settings(cx),
+            Effect::Kept { id, token } => kept(id, token, cx),
+            Effect::KeepUndone => hide_kept_note(cx),
+            Effect::RunHooks { id, intent } => run_hooks_for(id, intent, cx),
+            Effect::CopyThenKeep { since, press } => copy_then_keep(since, press, cx),
             Effect::Failed(error) => eprintln!("hepatis: {error}"),
         }
     }
@@ -712,4 +841,195 @@ pub fn close(cx: &mut App) {
     shell.app.closed();
     shell.confirming = false;
     let _ = popup.update(cx, |_, window, _| window.remove_window());
+}
+
+// Keeping (spec/hooks.md, HEP-KEEP-*; not in Maccy).
+
+/// Sees ⌘C while ⌘C twice keeps and Input Monitoring allows it.
+fn sync_copy_watch(cx: &mut App) {
+    let shell = shell(cx);
+    let wanted = shell.app.settings.keep_on_double_copy;
+    if wanted && !shell.watching_copy && keytap::allowed() {
+        let Some(commands) = shell.commands.clone() else { return };
+        shell.watching_copy = keytap::watch(move || {
+            let _ = commands.try_send(Command::CopyKey(now_ms()));
+        });
+    } else if !wanted && shell.watching_copy {
+        keytap::stop();
+        shell.watching_copy = false;
+    }
+}
+
+/// Whether ⌘C is being seen now, for the settings.
+pub fn watching_copy(cx: &App) -> bool {
+    cx.global::<Shell>().watching_copy
+}
+
+/// Presses ⌘C if asked, waits for the copy to be read, then keeps it.
+fn copy_then_keep(since: i64, press: bool, cx: &mut App) {
+    if press {
+        if !paste::is_trusted() {
+            paste::ask_to_be_trusted();
+            return;
+        }
+        paste::press_copy();
+    }
+    cx.spawn(async move |cx| {
+        for _ in 0..COPY_WAIT_STEPS {
+            cx.background_executor().timer(COPY_WAIT).await;
+            let copied = cx.update(|cx| {
+                poll(cx);
+                shell(cx).app.history.latest_copied(Some(since)).is_some()
+            });
+            if copied {
+                break;
+            }
+        }
+        cx.update(|cx| {
+            let effects = shell(cx).app.keep_copy(since, press);
+            perform(effects, cx);
+        });
+    })
+    .detach();
+}
+
+/// Shows "Kept" beside the pointer, lets ⌘Z take it back, and lets the
+/// keep stand once the time is over.
+fn kept(id: i64, token: u64, cx: &mut App) {
+    show_kept_note(id, token, cx);
+    bind_undo(cx, true);
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(Duration::from_millis(keep::UNDO_MS)).await;
+        cx.update(|cx| {
+            if shell(cx).kept_note.as_ref().is_some_and(|(_, shown)| *shown == token) {
+                hide_kept_note(cx);
+            }
+            let effects = shell(cx).app.keep_due(token);
+            perform(effects, cx);
+        });
+    })
+    .detach();
+}
+
+fn show_kept_note(id: i64, token: u64, cx: &mut App) {
+    if let Some((note, _)) = shell(cx).kept_note.take() {
+        let _ = note.update(cx, |_, window, _| window.remove_window());
+    }
+    let screens = desktop::screens();
+    let Some(main) = screens.first() else { return };
+    let main_height = main.frame.height;
+    let mouse = desktop::pointer();
+    let screen = screens.iter().find(|screen| screen.frame.contains(mouse)).map(|s| s.visible);
+    let origin = layout::kept_note_origin(mouse, screen);
+    let size_pt = layout::KEPT_NOTE_SIZE;
+    let bounds = Bounds {
+        origin: point(px(origin.x as f32), px((main_height - origin.y - size_pt.height) as f32)),
+        size: size(px(size_pt.width as f32), px(size_pt.height as f32)),
+    };
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        titlebar: None,
+        // Never the keyboard: the app in front keeps it.
+        focus: false,
+        show: true,
+        kind: WindowKind::PopUp,
+        is_movable: false,
+        is_resizable: false,
+        is_minimizable: false,
+        window_background: WindowBackgroundAppearance::Blurred,
+        ..Default::default()
+    };
+    match cx.open_window(options, |_, cx| cx.new(|_| KeptNote { id })) {
+        Ok(note) => shell(cx).kept_note = Some((note, token)),
+        Err(error) => eprintln!("hepatis: cannot show the kept note: {error}"),
+    }
+}
+
+fn hide_kept_note(cx: &mut App) {
+    if let Some((note, _)) = shell(cx).kept_note.take() {
+        let _ = note.update(cx, |_, window, _| window.remove_window());
+    }
+    bind_undo(cx, false);
+}
+
+/// The keep stands: marks the item and gives each hook a run of its own,
+/// carrying what it sends, then starts them.
+fn run_hooks_for(id: i64, intent: Intent, cx: &mut App) {
+    let now = now_ms();
+    let this = shell(cx);
+    let history = &mut this.app.history;
+    if let Err(error) = history.set_kept(id, now) {
+        eprintln!("hepatis: {error}");
+    }
+    let Some(item) = history.get(id).cloned() else { return };
+    let data = match history.data_to_write(id, false) {
+        Ok(data) => data,
+        Err(error) => return eprintln!("hepatis: {error}"),
+    };
+    let (rtf, html) = rich_texts(&data);
+    let reading = Reading { data: &data, rtf_text: rtf.as_deref(), html_text: html.as_deref() };
+    let payload = keep::payload(&item, &reading, intent, now);
+    let title = if item.title.trim().is_empty() { t("Image").to_string() } else { item.title };
+    for hook in hooks::list(&this.hook_folder) {
+        if let Err(error) = history.store_mut().add_run(&hook, &title, &payload, now) {
+            eprintln!("hepatis: {error}");
+        }
+    }
+    run_due_hooks(cx);
+}
+
+/// Runs the hook runs whose time has come, one after another, off the main
+/// thread; one batch at a time.
+pub fn run_due_hooks(cx: &mut App) {
+    let this = shell(cx);
+    if this.hooks_running {
+        return;
+    }
+    let due = match this.app.history.store_mut().due_runs(now_ms()) {
+        Ok(due) if !due.is_empty() => due,
+        Ok(_) => return,
+        Err(error) => return eprintln!("hepatis: {error}"),
+    };
+    this.hooks_running = true;
+    let folder = this.hook_folder.clone();
+    let (sender, results) = async_channel::bounded(1);
+    std::thread::spawn(move || {
+        let timeout = Duration::from_millis(keep::HOOK_TIMEOUT_MS);
+        let outcomes: Vec<(i64, Outcome)> = due
+            .into_iter()
+            .map(|(run, payload)| {
+                let ran = hooks::run(&folder.join(&run.hook), payload, timeout);
+                let outcome = if ran.timed_out {
+                    Outcome::Retry
+                } else {
+                    Outcome::of(ran.exited_ok, &ran.stdout, &ran.stderr)
+                };
+                (run.id, outcome)
+            })
+            .collect();
+        let _ = sender.send_blocking(outcomes);
+    });
+    cx.spawn(async move |cx| {
+        let outcomes = results.recv().await.unwrap_or_default();
+        cx.update(|cx| {
+            let store = shell(cx).app.history.store_mut();
+            for (id, outcome) in outcomes {
+                if let Err(error) = store.finish_run(id, &outcome, now_ms()) {
+                    eprintln!("hepatis: {error}");
+                }
+            }
+            shell(cx).hooks_running = false;
+            refresh(cx);
+            refresh_settings(cx);
+            run_due_hooks(cx);
+        });
+    })
+    .detach();
+}
+
+/// Redraws the settings window, if open: the hooks may have moved on.
+pub fn refresh_settings(cx: &mut App) {
+    if let Some(window) = shell(cx).settings {
+        let _ = window.update(cx, |_, _, cx| cx.notify());
+    }
 }

@@ -25,8 +25,24 @@ is an assumption the code makes.
   keyboard, that the pop-up menus draw over the rows below them, and that
   the open panel for choosing an app to ignore returns `.app` bundles.
 
+- **Keeping** (spec/hooks.md). Assumed, each to watch once:
+  a listen-only event tap made from the sandbox sees ⌘C once Input
+  Monitoring allows it, and macOS may want Hepatis restarted after that;
+  `NSUserUnixTask` runs a hook from the sandbox with the pipes given to it;
+  ⌘C posted while the user still holds ⇧ of ⇧⌘C reaches the app as ⌘C, as
+  the event's own flags say; ⌘Z registered as a hotkey while "Kept" shows
+  is not also undone in the app in front; the note, a `PopUp` window opened
+  without focus, never takes the keyboard.
+
 ## To decide
 
+- **Keeping beyond Maccy: decided** (2026-12-18). ⌘C twice, ⇧⌘C and ⌘S
+  keep a copy, and hooks decide what that means (HEP-KEEP-*). The popup
+  moves to ⇧⌘V, a difference from Maccy made on purpose. Hepatis knows no
+  receiver; Cerebri installs its own hook.
+- **Input Monitoring in review.** The App Store may ask why a clipboard
+  manager listens to keys. The answer: a listen-only tap that reads ⌘C and
+  nothing else, off by a checkbox, and ⇧⌘C keeps without it.
 - **Sources beyond Maccy: decided** (2026-12-18). HEP-SOURCE-* keep where a
   copy came from, for Cerebri, a difference from Maccy made on purpose. When
   two copies are one item, the latest copy's source is kept.
