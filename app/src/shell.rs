@@ -1,5 +1,5 @@
 //! The running app: the menu bar icon, the system-wide shortcuts, the watch
-//! on the pasteboard and on ⌘C, the hooks, and the hands that carry out
+//! on the pasteboard, the hooks, and the hands that carry out
 //! what the core decides.
 
 use std::ffi::c_void;
@@ -7,17 +7,17 @@ use std::path::PathBuf;
 use std::ptr::NonNull;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use global_hotkey::hotkey::{Code, HotKey, Modifiers};
+use global_hotkey::hotkey::HotKey;
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use gpui::{
-    ActivationPolicy, App, AppContext, Bounds, Global, TitlebarOptions, WindowBackgroundAppearance,
-    WindowBounds, WindowHandle, WindowKind, WindowOptions, point, px, size,
+    ActivationPolicy, App, AppContext, Bounds, Global, WindowBackgroundAppearance, WindowBounds,
+    WindowHandle, WindowKind, WindowOptions, point, px, size,
 };
 use hepatis_core::app::EditorContent;
 use hepatis_core::capture::{self, Decision};
 use hepatis_core::footer::{CLEAR_CONFIRMATION, Entry};
+use hepatis_core::hook::{self, Outcome, Phase};
 use hepatis_core::item::{Data, Reading};
-use hepatis_core::keep::{self, Intent, Outcome};
 use hepatis_core::keys::Shortcut;
 use hepatis_core::l10n::{self, t};
 use hepatis_core::layout::{self, Metrics, Size, Surroundings};
@@ -26,15 +26,17 @@ use hepatis_core::settings::PopupPosition;
 use hepatis_core::source;
 use hepatis_core::{Effect, History, Settings, Store};
 use hepatis_macos::{
-    alert, desktop, editor, hooks, keytap, paste, pasteboard, status, system, text, vision,
+    alert, desktop, editor, hooks, paste, pasteboard, status, system, text, vision,
 };
-use tray_icon::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
+use tray_icon::{
+    TrayIcon,
+    menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem},
+};
 
 use crate::hotkey;
 use crate::images::{Icons, Images, Symbols};
 use crate::popup::{self, Popup};
 use crate::settings::SettingsView;
-use crate::toast::KeptNote;
 
 const ABOUT_URL: &str = "https://github.com/Corporis/hepatis";
 
@@ -42,24 +44,17 @@ enum Command {
     /// A system-wide shortcut, by its id.
     Hotkey(u32),
     TrayClick,
-    /// ⌘C went down anywhere, at this time.
-    CopyKey(i64),
+    TrayAction(Entry),
 }
 
-/// How often waiting hooks are looked at, and the ⌘C watch is set right.
+/// How often waiting hooks are looked at, independently of clipboard changes.
 const TICK: Duration = Duration::from_secs(5);
-/// After ⌘C, how long to wait for the copy to reach the pasteboard.
-const COPY_WAIT: Duration = Duration::from_millis(50);
-const COPY_WAIT_STEPS: u32 = 16;
-
 /// The system-wide shortcuts registered now, to tell them apart and take
 /// them back when they change.
 #[derive(Default)]
 struct Bound {
     popup: Option<HotKey>,
-    keep: Option<HotKey>,
-    /// ⌘Z, only while "Kept" shows.
-    undo: Option<HotKey>,
+    post_copy: Option<HotKey>,
 }
 
 pub struct Shell {
@@ -71,16 +66,12 @@ pub struct Shell {
     pub confirming: bool,
     settings_path: PathBuf,
     change_count: i64,
+    current_copy: Option<i64>,
     /// None only while drawing snapshots, off screen.
     tray: Option<TrayIcon>,
     hotkeys: Option<GlobalHotKeyManager>,
     bound: Bound,
     settings: Option<WindowHandle<SettingsView>>,
-    /// The "Kept" note, and the keep it shows.
-    kept_note: Option<(WindowHandle<KeptNote>, u64)>,
-    /// None only while drawing snapshots.
-    commands: Option<async_channel::Sender<Command>>,
-    watching_copy: bool,
     hooks_running: bool,
     pub hook_folder: PathBuf,
     pub images: Images,
@@ -103,13 +94,11 @@ pub(crate) fn headless(app: hepatis_core::App, dir: &std::path::Path) -> Shell {
         confirming: false,
         settings_path: dir.join("settings.toml"),
         change_count: 0,
+        current_copy: None,
         tray: None,
         hotkeys: None,
         bound: Bound::default(),
         settings: None,
-        kept_note: None,
-        commands: None,
-        watching_copy: false,
         hooks_running: false,
         hook_folder: dir.join("hooks"),
         images: Images::default(),
@@ -167,28 +156,6 @@ pub(crate) mod drive {
         }
     }
 
-    /// The item whose title starts with `text`.
-    pub fn kept_note(cx: &mut App, text: &str) -> Option<i64> {
-        let app = &shell(cx).app;
-        app.rows().iter().find(|row| row.item.title.starts_with(text)).map(|row| row.item.id)
-    }
-
-    /// Keeps the item whose title starts with `text` for the hook "cerebri":
-    /// `done` as it went, otherwise as one that asked to be tried again.
-    pub fn keep(cx: &mut App, text: &str, done: bool) {
-        use hepatis_core::keep::Outcome;
-        let Some(id) = kept_note(cx, text) else { return };
-        let history = &mut shell(cx).app.history;
-        let now = 1_797_600_000_000;
-        let _ = history.set_kept(id, now);
-        let title = history.get(id).map(|item| item.title.clone()).unwrap_or_default();
-        let store = history.store_mut();
-        if let Ok(run) = store.add_run("cerebri", &title, b"{}", now) {
-            let outcome = if done { Outcome::Done } else { Outcome::Retry };
-            let _ = store.finish_run(run, &outcome, now);
-        }
-    }
-
     /// Every image in the list has been read.
     pub fn images_ready(cx: &mut App) -> bool {
         let shell = shell(cx);
@@ -225,10 +192,12 @@ pub fn run() {
         std::process::exit(1);
     }
     let settings_path = dir.join("settings.toml");
+    let mut migrate = false;
     let mut settings = std::fs::read_to_string(&settings_path)
         .ok()
         .and_then(|text| {
             Settings::from_toml(&text)
+                .inspect(|_| migrate = !text.contains("post_copy_shortcut"))
                 .inspect_err(|error| eprintln!("hepatis: settings.toml ignored: {error}"))
                 .ok()
         })
@@ -268,13 +237,11 @@ pub fn run() {
             settings_path,
             // What is on the pasteboard at launch is not recorded.
             change_count: pasteboard::change_count(),
+            current_copy: None,
             tray: Some(tray),
             hotkeys,
             bound,
             settings: None,
-            kept_note: None,
-            commands: Some(commands.clone()),
-            watching_copy: false,
             hooks_running: false,
             hook_folder: hooks::folder(),
             images: Images::default(),
@@ -282,20 +249,20 @@ pub fn run() {
             symbols: Symbols::default(),
             source_open: None,
         });
-        update_tray(cx);
-        // macOS asks for Input Monitoring once; System Settings decides after.
-        if shell(cx).app.settings.keep_on_double_copy && !keytap::allowed() {
-            keytap::ask();
+        if migrate {
+            save_settings(cx);
         }
-        sync_copy_watch(cx);
-
+        update_tray(cx);
         cx.spawn(async move |cx| {
             while let Ok(command) = receiver.recv().await {
                 cx.update(|cx| {
                     let effects = match command {
                         Command::Hotkey(id) => hotkey_command(id, cx),
                         Command::TrayClick => shell(cx).app.status_item_clicked(desktop::mods()),
-                        Command::CopyKey(at) => shell(cx).app.copy_key_pressed(at),
+                        Command::TrayAction(entry) => shell(cx).app.clicked(
+                            hepatis_core::app::Target::Footer(entry),
+                            hepatis_core::keys::Mods::NONE,
+                        ),
                     };
                     perform(effects, cx);
                 });
@@ -306,7 +273,6 @@ pub fn run() {
         cx.spawn(async move |cx| {
             loop {
                 cx.update(|cx| {
-                    sync_copy_watch(cx);
                     run_due_hooks(cx);
                 });
                 cx.background_executor().timer(TICK).await;
@@ -336,20 +302,26 @@ fn hotkey_pressed(cx: &mut App) -> Vec<Effect> {
     shell.app.key_down(shortcut.key, shortcut.mods).unwrap_or_default()
 }
 
-/// Which shortcut was pressed: the popup's, keep, or ⌘Z after a keep.
 fn hotkey_command(id: u32, cx: &mut App) -> Vec<Effect> {
     let is = |key: Option<HotKey>| key.is_some_and(|key| key.id() == id);
     let bound = &shell(cx).bound;
-    let (popup, keep, undo) = (is(bound.popup), is(bound.keep), is(bound.undo));
-    if popup {
-        hotkey_pressed(cx)
-    } else if keep {
-        shell(cx).app.keep_shortcut_pressed(now_ms())
-    } else if undo {
-        shell(cx).app.undo_keep()
-    } else {
-        Vec::new()
+    if is(bound.popup) {
+        return hotkey_pressed(cx);
     }
+    if is(bound.post_copy) {
+        // The sole entry point for post-copy. Never synthesize another ⌘C.
+        poll(cx);
+        let this = shell(cx);
+        if !this.app.settings.ignore_events
+            && pasteboard::change_count() == this.change_count
+            && let Some(id) = this.current_copy
+            && let Some(item) = this.app.history.get(id).cloned()
+            && let Ok(data) = this.app.history.data_to_write(id, false)
+        {
+            enqueue(Phase::PostCopy, &item, &data, cx);
+        }
+    }
+    Vec::new()
 }
 
 fn register_hotkeys(
@@ -366,8 +338,7 @@ fn register_hotkeys(
     }));
     let bound = Bound {
         popup: manager.as_ref().and_then(|m| bind(m, settings.popup_shortcut)),
-        keep: manager.as_ref().and_then(|m| bind(m, settings.keep_shortcut)),
-        undo: None,
+        post_copy: manager.as_ref().and_then(|m| bind(m, settings.post_copy_shortcut)),
     };
     (manager, bound)
 }
@@ -388,32 +359,15 @@ fn register(manager: &GlobalHotKeyManager, key: HotKey, name: &str) -> Option<Ho
         .map(|()| key)
 }
 
-/// The popup or keep shortcut was changed in the settings.
+/// The popup or post-copy shortcut was changed in the settings.
 fn rebind(cx: &mut App) {
     let shell = shell(cx);
     let Some(manager) = &shell.hotkeys else { return };
-    for old in [shell.bound.popup.take(), shell.bound.keep.take()].into_iter().flatten() {
+    for old in [shell.bound.popup.take(), shell.bound.post_copy.take()].into_iter().flatten() {
         let _ = manager.unregister(old);
     }
     shell.bound.popup = bind(manager, shell.app.settings.popup_shortcut);
-    shell.bound.keep = bind(manager, shell.app.settings.keep_shortcut);
-}
-
-/// ⌘Z takes a keep back, system-wide, only while "Kept" shows.
-fn bind_undo(cx: &mut App, on: bool) {
-    let shell = shell(cx);
-    let Some(manager) = &shell.hotkeys else { return };
-    match (on, shell.bound.undo) {
-        (true, None) => {
-            let key = HotKey::new(Some(Modifiers::META), Code::KeyZ);
-            shell.bound.undo = register(manager, key, "⌘Z");
-        }
-        (false, Some(key)) => {
-            let _ = manager.unregister(key);
-            shell.bound.undo = None;
-        }
-        _ => {}
-    }
+    shell.bound.post_copy = bind(manager, shell.app.settings.post_copy_shortcut);
 }
 
 /// Changes the settings as the settings window asks, and lets the
@@ -423,49 +377,48 @@ pub fn change_settings(cx: &mut App, change: impl FnOnce(&mut Settings)) {
     change(&mut new);
     let effects = shell(cx).app.apply_settings(new);
     perform(effects, cx);
-    sync_copy_watch(cx);
 }
 
 fn open_settings(cx: &mut App) {
-    if let Some(window) = shell(cx).settings
-        && window.update(cx, |_, window, _| window.activate_window()).is_ok()
-    {
-        cx.activate(true);
+    let existing = shell(cx).settings;
+    if crate::corporis_window::activate(existing, cx) {
         return;
     }
-    let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-            None,
-            size(px(crate::settings::WIDTH), px(crate::settings::HEIGHT)),
-            cx,
-        ))),
-        titlebar: Some(TitlebarOptions { title: Some("Hepatis".into()), ..Default::default() }),
-        is_resizable: false,
-        is_minimizable: false,
-        ..Default::default()
+    let options = crate::corporis_window::SettingsWindow {
+        title: "Hepatis Settings",
+        initial: (crate::settings::WIDTH, crate::settings::HEIGHT),
+        minimum: (crate::settings::WIDTH, 420.0),
+        opaque: true,
+        traffic_lights: Some((16., 18.)),
     };
-    match cx.open_window(options, |window, cx| cx.new(|cx| SettingsView::new(window, cx))) {
+    match options.open(cx, SettingsView::new) {
         Ok(window) => {
             shell(cx).settings = Some(window);
-            // An accessory app is not brought forward by its own window.
-            cx.activate(true);
         }
         Err(error) => eprintln!("hepatis: cannot open the settings: {error}"),
     }
 }
 
 fn tray(commands: async_channel::Sender<Command>) -> Result<TrayIcon, Box<dyn std::error::Error>> {
-    TrayIconEvent::set_event_handler(Some(move |event: TrayIconEvent| {
-        if let TrayIconEvent::Click {
-            button: MouseButton::Left,
-            button_state: MouseButtonState::Up,
-            ..
-        } = event
-        {
-            let _ = commands.try_send(Command::TrayClick);
+    let menu = Menu::new();
+    let actions =
+        [("preferences", Entry::Preferences), ("about", Entry::About), ("quit", Entry::Quit)];
+    for (id, entry) in actions {
+        if entry == Entry::Quit {
+            menu.append(&PredefinedMenuItem::separator())?;
         }
-    }));
-    Ok(TrayIconBuilder::new().with_tooltip("Hepatis").build()?)
+        menu.append(&MenuItem::with_id(id, entry.title(), true, None))?;
+    }
+    let tasks = commands.clone();
+    MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |event: MenuEvent| {
+        if let Some((_, entry)) = actions.iter().find(|(id, _)| *id == event.id.as_ref()) {
+            let _ = tasks.try_send(Command::TrayAction(*entry));
+        }
+    })));
+    Ok(crate::corporis_tray::native_menu("Hepatis", menu, move || {
+        let _ = commands.try_send(Command::TrayClick);
+    })
+    .build()?)
 }
 
 /// The icon dims while recording is off; the latest copy can stand beside it.
@@ -528,6 +481,7 @@ fn poll(cx: &mut App) {
         return;
     }
     shell.change_count = count;
+    shell.current_copy = None;
     let snapshot = pasteboard::snapshot(desktop::front_app());
     let was_paused = shell.app.settings.ignore_events;
     let mut new_image = None;
@@ -550,12 +504,14 @@ fn poll(cx: &mut App) {
             let reading =
                 Reading { data: &data, rtf_text: rtf.as_deref(), html_text: html.as_deref() };
             match shell.app.copied(&reading, snapshot.source_app, count, now_ms()) {
-                Ok(added) if added.is_new => {
-                    let title = shell.app.history.get(added.id).map(|i| i.title.clone());
-                    system::notify(&title.unwrap_or_default(), sounds::WRITE);
-                    new_image = Some(added.id);
+                Ok(added) => {
+                    shell.current_copy = Some(added.id);
+                    if added.is_new {
+                        let title = shell.app.history.get(added.id).map(|i| i.title.clone());
+                        system::notify(&title.unwrap_or_default(), sounds::WRITE);
+                        new_image = Some(added.id);
+                    }
                 }
-                Ok(_) => {}
                 Err(Effect::Failed(error)) => eprintln!("hepatis: {error}"),
                 Err(_) => {}
             }
@@ -604,6 +560,7 @@ pub fn refresh(cx: &mut App) {
 
 /// Carries out what the core asked for, in order.
 pub fn perform(effects: Vec<Effect>, cx: &mut App) {
+    let paste = effects.contains(&Effect::Paste);
     for effect in effects {
         match effect {
             Effect::Open(position) => open(position, cx),
@@ -611,15 +568,30 @@ pub fn perform(effects: Vec<Effect>, cx: &mut App) {
             Effect::Write { id, remove_formatting } => {
                 match shell(cx).app.history.data_to_write(id, remove_formatting) {
                     Ok(data) => {
-                        pasteboard::write(&data);
-                        let title = shell(cx).app.history.get(id).map(|i| i.title.clone());
-                        system::notify(&title.unwrap_or_default(), sounds::KNOCK);
+                        if let Some(item) = shell(cx).app.history.get(id).cloned() {
+                            write_with_hooks(item, data, paste, cx);
+                        }
                     }
                     Err(error) => eprintln!("hepatis: {error}"),
                 }
             }
-            Effect::WriteText(text) => pasteboard::write_text(&text),
-            Effect::Paste => press_paste(cx),
+            Effect::WriteText(text) => {
+                let now = now_ms();
+                let data = vec![Data::new(pb::STRING, text)];
+                let item = hepatis_core::item::Item {
+                    id: 0,
+                    application: None,
+                    first_copied_at: now,
+                    last_copied_at: now,
+                    number_of_copies: 1,
+                    pin: None,
+                    title: Reading::plain(&data).title(false),
+                    contents: data.iter().map(hepatis_core::item::Content::from).collect(),
+                };
+                write_with_hooks(item, data, false, cx);
+            }
+            // Paired with Write above, after any pre-paste hooks finish.
+            Effect::Paste => {}
             Effect::ClearPasteboard => pasteboard::clear(),
             Effect::Confirm(entry) => confirm(entry, cx),
             Effect::Edit(id) => edit(id, cx),
@@ -657,10 +629,6 @@ pub fn perform(effects: Vec<Effect>, cx: &mut App) {
                 .detach();
             }
             Effect::SaveSettings => save_settings(cx),
-            Effect::Kept { id, token } => kept(id, token, cx),
-            Effect::KeepUndone => hide_kept_note(cx),
-            Effect::RunHooks { id, intent } => run_hooks_for(id, intent, cx),
-            Effect::CopyThenKeep { since, press } => copy_then_keep(since, press, cx),
             Effect::Failed(error) => eprintln!("hepatis: {error}"),
         }
     }
@@ -668,15 +636,81 @@ pub fn perform(effects: Vec<Effect>, cx: &mut App) {
     refresh(cx);
 }
 
-/// ⌘V goes to the app in front once the popup has let go of the keyboard.
-fn press_paste(cx: &mut App) {
-    if !paste::is_trusted() {
-        paste::ask_to_be_trusted();
+fn hook_payload(phase: Phase, item: &hepatis_core::item::Item, data: &[Data]) -> Vec<u8> {
+    let (rtf, html) = rich_texts(data);
+    let reading = Reading { data, rtf_text: rtf.as_deref(), html_text: html.as_deref() };
+    hook::payload(item, &reading, phase, now_ms())
+}
+
+/// Only post actions have durable retries. Replaying a pre action later
+/// could never authorize a copy or paste that already finished.
+fn enqueue(phase: Phase, item: &hepatis_core::item::Item, data: &[Data], cx: &mut App) {
+    let this = shell(cx);
+    let names = hooks::list(&this.hook_folder);
+    let mut selected = names.iter().filter(|name| phase.matches(name)).peekable();
+    if selected.peek().is_none() {
         return;
     }
+    let payload = hook_payload(phase, item, data);
+    let title = if item.title.is_empty() { t("Image").to_string() } else { item.title.clone() };
+    for name in selected {
+        if let Err(error) = this.app.history.store_mut().add_run(name, &title, &payload, now_ms()) {
+            eprintln!("hepatis: {error}");
+        }
+    }
+    run_due_hooks(cx);
+}
+
+fn write_with_hooks(item: hepatis_core::item::Item, data: Vec<Data>, paste: bool, cx: &mut App) {
+    let folder = shell(cx).hook_folder.clone();
+    let names = hooks::list(&folder);
+    let before = if paste { Phase::PrePaste } else { Phase::PreCopy };
+    let pending: Vec<_> =
+        names.iter().filter(|n| before.matches(n)).map(|n| folder.join(n)).collect();
+    let count = pasteboard::change_count();
+    let front = desktop::front_app();
     cx.spawn(async move |cx| {
+        if !pending.is_empty() {
+            let payload = hook_payload(before, &item, &data);
+            let allowed = cx
+                .background_executor()
+                .spawn(async move {
+                    pending.iter().all(|path| {
+                        let result = hooks::run(
+                            path,
+                            payload.clone(),
+                            Duration::from_millis(hook::HOOK_TIMEOUT_MS),
+                        );
+                        if !result.exited_ok || result.timed_out {
+                            eprintln!("hepatis: {} blocked the operation", path.display());
+                            return false;
+                        }
+                        true
+                    })
+                })
+                .await;
+            if !allowed {
+                return;
+            }
+        }
+        if pasteboard::change_count() != count {
+            return;
+        }
+        pasteboard::write(&data);
+        if !paste {
+            system::notify(&item.title, sounds::KNOCK);
+            return;
+        }
+        if !paste::is_trusted() {
+            paste::ask_to_be_trusted();
+            return;
+        }
+        let written = pasteboard::change_count();
         cx.background_executor().timer(Duration::from_millis(50)).await;
-        paste::press();
+        if written == pasteboard::change_count() && desktop::front_app() == front && paste::press()
+        {
+            cx.update(|cx| enqueue(Phase::PostPaste, &item, &data, cx));
+        }
     })
     .detach();
 }
@@ -843,141 +877,6 @@ pub fn close(cx: &mut App) {
     let _ = popup.update(cx, |_, window, _| window.remove_window());
 }
 
-// Keeping (spec/hooks.md, HEP-KEEP-*; not in Maccy).
-
-/// Sees ⌘C while ⌘C twice keeps and Input Monitoring allows it.
-fn sync_copy_watch(cx: &mut App) {
-    let shell = shell(cx);
-    let wanted = shell.app.settings.keep_on_double_copy;
-    if wanted && !shell.watching_copy && keytap::allowed() {
-        let Some(commands) = shell.commands.clone() else { return };
-        shell.watching_copy = keytap::watch(move || {
-            let _ = commands.try_send(Command::CopyKey(now_ms()));
-        });
-    } else if !wanted && shell.watching_copy {
-        keytap::stop();
-        shell.watching_copy = false;
-    }
-}
-
-/// Whether ⌘C is being seen now, for the settings.
-pub fn watching_copy(cx: &App) -> bool {
-    cx.global::<Shell>().watching_copy
-}
-
-/// Presses ⌘C if asked, waits for the copy to be read, then keeps it.
-fn copy_then_keep(since: i64, press: bool, cx: &mut App) {
-    if press {
-        if !paste::is_trusted() {
-            paste::ask_to_be_trusted();
-            return;
-        }
-        paste::press_copy();
-    }
-    cx.spawn(async move |cx| {
-        for _ in 0..COPY_WAIT_STEPS {
-            cx.background_executor().timer(COPY_WAIT).await;
-            let copied = cx.update(|cx| {
-                poll(cx);
-                shell(cx).app.history.latest_copied(Some(since)).is_some()
-            });
-            if copied {
-                break;
-            }
-        }
-        cx.update(|cx| {
-            let effects = shell(cx).app.keep_copy(since, press);
-            perform(effects, cx);
-        });
-    })
-    .detach();
-}
-
-/// Shows "Kept" beside the pointer, lets ⌘Z take it back, and lets the
-/// keep stand once the time is over.
-fn kept(id: i64, token: u64, cx: &mut App) {
-    show_kept_note(id, token, cx);
-    bind_undo(cx, true);
-    cx.spawn(async move |cx| {
-        cx.background_executor().timer(Duration::from_millis(keep::UNDO_MS)).await;
-        cx.update(|cx| {
-            if shell(cx).kept_note.as_ref().is_some_and(|(_, shown)| *shown == token) {
-                hide_kept_note(cx);
-            }
-            let effects = shell(cx).app.keep_due(token);
-            perform(effects, cx);
-        });
-    })
-    .detach();
-}
-
-fn show_kept_note(id: i64, token: u64, cx: &mut App) {
-    if let Some((note, _)) = shell(cx).kept_note.take() {
-        let _ = note.update(cx, |_, window, _| window.remove_window());
-    }
-    let screens = desktop::screens();
-    let Some(main) = screens.first() else { return };
-    let main_height = main.frame.height;
-    let mouse = desktop::pointer();
-    let screen = screens.iter().find(|screen| screen.frame.contains(mouse)).map(|s| s.visible);
-    let origin = layout::kept_note_origin(mouse, screen);
-    let size_pt = layout::KEPT_NOTE_SIZE;
-    let bounds = Bounds {
-        origin: point(px(origin.x as f32), px((main_height - origin.y - size_pt.height) as f32)),
-        size: size(px(size_pt.width as f32), px(size_pt.height as f32)),
-    };
-    let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(bounds)),
-        titlebar: None,
-        // Never the keyboard: the app in front keeps it.
-        focus: false,
-        show: true,
-        kind: WindowKind::PopUp,
-        is_movable: false,
-        is_resizable: false,
-        is_minimizable: false,
-        window_background: WindowBackgroundAppearance::Blurred,
-        ..Default::default()
-    };
-    match cx.open_window(options, |_, cx| cx.new(|_| KeptNote { id })) {
-        Ok(note) => shell(cx).kept_note = Some((note, token)),
-        Err(error) => eprintln!("hepatis: cannot show the kept note: {error}"),
-    }
-}
-
-fn hide_kept_note(cx: &mut App) {
-    if let Some((note, _)) = shell(cx).kept_note.take() {
-        let _ = note.update(cx, |_, window, _| window.remove_window());
-    }
-    bind_undo(cx, false);
-}
-
-/// The keep stands: marks the item and gives each hook a run of its own,
-/// carrying what it sends, then starts them.
-fn run_hooks_for(id: i64, intent: Intent, cx: &mut App) {
-    let now = now_ms();
-    let this = shell(cx);
-    let history = &mut this.app.history;
-    if let Err(error) = history.set_kept(id, now) {
-        eprintln!("hepatis: {error}");
-    }
-    let Some(item) = history.get(id).cloned() else { return };
-    let data = match history.data_to_write(id, false) {
-        Ok(data) => data,
-        Err(error) => return eprintln!("hepatis: {error}"),
-    };
-    let (rtf, html) = rich_texts(&data);
-    let reading = Reading { data: &data, rtf_text: rtf.as_deref(), html_text: html.as_deref() };
-    let payload = keep::payload(&item, &reading, intent, now);
-    let title = if item.title.trim().is_empty() { t("Image").to_string() } else { item.title };
-    for hook in hooks::list(&this.hook_folder) {
-        if let Err(error) = history.store_mut().add_run(&hook, &title, &payload, now) {
-            eprintln!("hepatis: {error}");
-        }
-    }
-    run_due_hooks(cx);
-}
-
 /// Runs the hook runs whose time has come, one after another, off the main
 /// thread; one batch at a time.
 pub fn run_due_hooks(cx: &mut App) {
@@ -994,7 +893,7 @@ pub fn run_due_hooks(cx: &mut App) {
     let folder = this.hook_folder.clone();
     let (sender, results) = async_channel::bounded(1);
     std::thread::spawn(move || {
-        let timeout = Duration::from_millis(keep::HOOK_TIMEOUT_MS);
+        let timeout = Duration::from_millis(hook::HOOK_TIMEOUT_MS);
         let outcomes: Vec<(i64, Outcome)> = due
             .into_iter()
             .map(|(run, payload)| {

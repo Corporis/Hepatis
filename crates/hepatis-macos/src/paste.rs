@@ -1,4 +1,4 @@
-//! Pressing ⌘V, or ⌘C for the keep shortcut, in the app in front, which
+//! Pressing ⌘V in the app in front, which
 //! macOS allows only to apps the user has trusted under Accessibility.
 #![allow(unsafe_code)]
 
@@ -18,7 +18,6 @@ unsafe extern "C" {
     );
     fn CGEventCreateKeyboardEvent(source: *mut c_void, key: u16, down: bool) -> *mut c_void;
     fn CGEventSetFlags(event: *mut c_void, flags: u64);
-    fn CGEventSetIntegerValueField(event: *mut c_void, field: u32, value: i64);
     fn CGEventPost(tap: u32, event: *mut c_void);
 }
 
@@ -66,14 +65,8 @@ const PERMIT_MOUSE_AND_SYSTEM: u32 = 1 | 4;
 const SUPPRESSION_INTERVAL: u32 = 0;
 /// ⌘, with the bit that says it is the left one.
 const COMMAND: u64 = 0x0010_0000 | 0x0000_0008;
-/// V and C on an ANSI keyboard.
+/// V on an ANSI keyboard.
 const KEY_V: u16 = 9;
-const KEY_C: u16 = 8;
-/// kCGEventSourceUserData.
-const SOURCE_USER_DATA: u32 = 42;
-/// Set on the keys Hepatis presses, so that its own ⌘C is not counted as
-/// the user's (keytap.rs).
-pub const OWN_KEYS: i64 = 0x4845_5041; // "HEPA"
 /// kUCKeyActionDisplay, kUCKeyTranslateNoDeadKeysBit.
 const DISPLAY: u16 = 3;
 const NO_DEAD_KEYS: u32 = 1;
@@ -83,11 +76,6 @@ const NO_DEAD_KEYS: u32 = 1;
 /// switch to QWERTY while ⌘ is held, so there it is the ANSI V again.
 pub fn v_key() -> u16 {
     key_for(b'v', KEY_V)
-}
-
-/// The key that types "c", found the same way.
-pub fn c_key() -> u16 {
-    key_for(b'c', KEY_C)
 }
 
 /// The key that types `letter` on the layout in use while ⌘ is held, or
@@ -158,16 +146,9 @@ pub fn ask_to_be_trusted() {
 }
 
 /// ⌘V down and up. Does nothing when macOS will not make the events.
-pub fn press() {
-    press_with_command(v_key());
-}
-
-/// ⌘C down and up, for the keep shortcut.
-pub fn press_copy() {
-    press_with_command(c_key());
-}
-
-fn press_with_command(key: u16) {
+pub fn press() -> bool {
+    let key = v_key();
+    let mut sent = true;
     // SAFETY: Core Graphics calls with the values their headers name. Every
     // object made here is checked for null and released before returning.
     unsafe {
@@ -183,13 +164,15 @@ fn press_with_command(key: u16) {
             let event = CGEventCreateKeyboardEvent(source, key, down);
             if !event.is_null() {
                 CGEventSetFlags(event, COMMAND);
-                CGEventSetIntegerValueField(event, SOURCE_USER_DATA, OWN_KEYS);
                 CGEventPost(SESSION_EVENT_TAP, event);
                 CFRelease(event);
+            } else {
+                sent = false;
             }
         }
         if !source.is_null() {
             CFRelease(source);
         }
     }
+    sent
 }

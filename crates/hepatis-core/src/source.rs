@@ -1,6 +1,6 @@
 //! Where a copy came from, for the Corporis apps (HEP-SOURCE-*; not in Maccy).
 //!
-//! The record is `NewSource` from Cerebri's `spec/api-v1.yaml`, carried as the
+//! The source record is carried as the
 //! pasteboard type [`pb::CORPORIS_SOURCE`]. Oculi writes it; Hepatis keeps it
 //! and writes it back. For other apps Hepatis makes one from what they put on
 //! the pasteboard themselves, and never guesses.

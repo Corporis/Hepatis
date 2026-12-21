@@ -24,20 +24,21 @@
 ## Copy now, paste whenever
 
 Hepatis lives in the menu bar and keeps what you copy: text, rich text, images,
-files and colours. Press **⇧⌘V**, and the history opens under the pointer.
+files and colours. Press **⌥V**, and the history opens under the pointer.
 Press **⌘1** to **⌘9** for the latest copies, **Enter** to copy one back, or
 **⌥Enter** to paste it straight into the app in front.
+Click the menu bar icon to open history. Right-click for Settings, About and Quit.
 
 <p align="center">
   <img src="docs/media/popup.png" alt="The popup: a pinned command at the top, then recent copies of text, a chart, a link, Chinese text and a colour" width="520" />
 </p>
 
-## Keep what matters
+## Hooks
 
-Press **⌘C twice**, or **⇧⌘C**, and what you copied is kept: a note beside the
-pointer says so, and **⌘Z** takes it back for three seconds. Keeping hands the
-copy, with where it came from, to the programs you installed for it, such as
-[Cerebri](https://github.com/Corporis/Cerebri), which files it in your library.
+Open **Settings › Hooks** to see the four phases and open the scripts folder.
+Only **⇧⌘C** runs post-copy scripts on the current recorded copy. Ordinary
+copies, including repeated ⌘C, only update history.
+See [the hook contract](spec/hooks.md) for script names and input.
 
 ## Find it by typing
 
@@ -63,7 +64,7 @@ with a click.
 
 ## Private by default
 
-- **Nothing leaves your Mac.** The history is a file on your disk, and Hepatis has no network access at all. A copy you keep goes only to the hooks you install.
+- **Local history.** Hepatis stores history on disk. Installed scripts run with your account permissions and receive the matching action’s data.
 - **Passwords are never recorded.** Copies that password managers mark as concealed or transient are skipped, and you can ignore any app or type.
 - **Sandboxed**, as an App Store app must be.
 - **Open source.** MIT, written natively in Rust with [GPUI](https://www.gpui.rs).
@@ -76,10 +77,8 @@ with a click.
 
 | Key | Does |
 |---|---|
-| ⇧⌘V | Open the history (global) |
-| ⌘C twice · ⇧⌘C | Keep what you copy (global) |
-| ⌘S | Keep the highlighted item |
-| ⌘Z | Take a keep back, while "Kept" shows |
+| ⌥V | Open the history (global) |
+| ⇧⌘C | Run post-copy hooks on the current copy |
 | Type | Search |
 | ⌘1 … ⌘9 | Copy that item |
 | Enter · ⌥Enter | Copy · paste into the app in front |

@@ -1,5 +1,4 @@
-//! Every setting, with Maccy 2.8.0's defaults, kept as TOML. Keeping
-//! (spec/hooks.md) is Hepatis's own, and moves the popup to ⇧⌘V.
+//! Clipboard history settings and hook shortcuts.
 
 use serde::{Deserialize, Serialize};
 
@@ -84,13 +83,7 @@ pub struct Settings {
     pub paste_by_default: bool,
     pub remove_formatting_by_default: bool,
 
-    // Keep (HEP-KEEP-*; not in Maccy)
-    /// System-wide: copy, and keep what was copied.
-    pub keep_shortcut: Shortcut,
-    /// In the popup: keep the highlighted item.
-    pub keep_item_shortcut: Shortcut,
-    /// ⌘C twice keeps the copy.
-    pub keep_on_double_copy: bool,
+    pub post_copy_shortcut: Shortcut,
 
     // Storage
     pub enabled_types: Vec<String>,
@@ -142,17 +135,14 @@ impl Default for Settings {
     fn default() -> Self {
         let all = [&pasteboard::FILES[..], &pasteboard::IMAGES[..], &pasteboard::TEXT[..]];
         Self {
-            // Maccy's ⇧⌘C keeps here (spec/hooks.md).
-            popup_shortcut: Shortcut::new(Key::Char('v'), Mods::COMMAND | Mods::SHIFT),
+            popup_shortcut: Shortcut::new(Key::Char('v'), Mods::OPTION),
             pin_shortcut: Shortcut::new(Key::Char('p'), Mods::OPTION),
             delete_shortcut: Shortcut::new(Key::Delete, Mods::OPTION),
             preview_shortcut: Shortcut::new(Key::Space, Mods::CONTROL),
             search_mode: SearchMode::Exact,
             paste_by_default: false,
             remove_formatting_by_default: false,
-            keep_shortcut: Shortcut::new(Key::Char('c'), Mods::COMMAND | Mods::SHIFT),
-            keep_item_shortcut: Shortcut::new(Key::Char('s'), Mods::COMMAND),
-            keep_on_double_copy: true,
+            post_copy_shortcut: Shortcut::new(Key::Char('c'), Mods::COMMAND | Mods::SHIFT),
             enabled_types: all.concat().iter().map(|s| s.to_string()).collect(),
             history_size: 200,
             sort_by: SortBy::LastCopiedAt,
@@ -196,11 +186,10 @@ impl Settings {
     /// out of range are brought back into it.
     pub fn from_toml(text: &str) -> Result<Self, toml::de::Error> {
         let table: toml::Table = toml::from_str(text)?;
-        let from_before_keeping = !table.contains_key("keep_shortcut");
+        let migrate = !table.contains_key("post_copy_shortcut");
         let mut settings: Settings = table.try_into()?;
-        // A file from before keeping holds Maccy's ⇧⌘C for the popup, which
-        // now keeps: the popup moves to ⇧⌘V, once.
-        if from_before_keeping && settings.popup_shortcut == settings.keep_shortcut {
+        if migrate && matches!(settings.popup_shortcut.to_string().as_str(), "⇧⌘V" | "⇧⌘C")
+        {
             settings.popup_shortcut = Settings::default().popup_shortcut;
         }
         settings.clamp();
@@ -260,23 +249,22 @@ mod tests {
     }
 
     #[test]
-    fn keeping_takes_maccys_popup_shortcut() {
+    fn history_and_post_copy_shortcuts() {
         let s = Settings::default();
-        assert_eq!(s.popup_shortcut.to_string(), "⇧⌘V");
-        assert_eq!(s.keep_shortcut.to_string(), "⇧⌘C");
-        assert_eq!(s.keep_item_shortcut.to_string(), "⌘S");
-        assert!(s.keep_on_double_copy);
+        assert_eq!(s.popup_shortcut.to_string(), "⌥V");
+        assert_eq!(s.post_copy_shortcut.to_string(), "⇧⌘C");
     }
 
     #[test]
-    fn a_file_from_before_keeping_moves_the_popup_once() {
+    fn legacy_defaults_migrate_once() {
         let old = Settings::from_toml("popup_shortcut = \"⇧⌘C\"\n").unwrap();
-        assert_eq!(old.popup_shortcut.to_string(), "⇧⌘V");
+        assert_eq!(old.popup_shortcut.to_string(), "⌥V");
         let own = Settings::from_toml("popup_shortcut = \"⌥⌘V\"\n").unwrap();
         assert_eq!(own.popup_shortcut.to_string(), "⌥⌘V");
         // Saved since: what the user chose stays, even ⇧⌘C.
         let chosen =
-            Settings::from_toml("popup_shortcut = \"⇧⌘C\"\nkeep_shortcut = \"⌃⌘C\"\n").unwrap();
+            Settings::from_toml("popup_shortcut = \"⇧⌘C\"\npost_copy_shortcut = \"⌃⌘C\"\n")
+                .unwrap();
         assert_eq!(chosen.popup_shortcut.to_string(), "⇧⌘C");
     }
 

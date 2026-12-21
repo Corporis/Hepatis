@@ -214,7 +214,6 @@ impl History {
                 pin: None,
                 title: reading.title(settings.show_special_symbols),
                 contents: Vec::new(),
-                kept_at: None,
             };
             self.store.insert(&mut item, reading.data)?;
             let id = item.id;
@@ -387,14 +386,6 @@ impl History {
         self.store.update(&item)?;
         self.refresh_search(settings);
         Ok(())
-    }
-
-    /// Marks an item kept (HEP-KEEP-*).
-    pub fn set_kept(&mut self, id: i64, at: i64) -> Result<()> {
-        let Some(item) = self.get_mut(id) else { return Ok(()) };
-        item.kept_at = Some(at);
-        let item = item.clone();
-        self.store.update(&item)
     }
 
     /// The item copied last, pinned or not; with `since`, only one copied

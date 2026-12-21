@@ -83,46 +83,22 @@ pub fn draw(out: &Path) -> Result<()> {
     close(&mut cx, popup);
     cx.update(drive::close);
 
-    let settings = cx.open_window(size(px(680.0), px(560.0)), |window, cx| {
-        cx.new(|cx| SettingsView::new(window, cx))
-    })?;
+    let settings = cx.open_window(
+        size(px(crate::settings::WIDTH), px(crate::settings::HEIGHT)),
+        |window, cx| cx.new(|cx| SettingsView::new(window, cx)),
+    )?;
     capture(&mut cx, settings.into())?.save(out.join("settings.png"))?;
     close(&mut cx, settings.into());
 
-    // Keeping: a kept copy, its note, and Settings › Keep with a hook that
-    // took one and waits to take the other.
-    keep_sample(&mut cx, &dir)?;
-    let note = cx.update(|cx| drive::kept_note(cx, "Salts that loosen"));
-    let size_pt = hepatis_core::layout::KEPT_NOTE_SIZE;
-    let note = cx
-        .open_window(size(px(size_pt.width as f32), px(size_pt.height as f32)), |_, cx| {
-            cx.new(|_| crate::toast::KeptNote { id: note.unwrap_or_default() })
-        })?;
-    capture(&mut cx, note.into())?.save(out.join("kept.png"))?;
-    close(&mut cx, note.into());
-    let keep = cx.open_window(size(px(680.0), px(560.0)), |window, cx| {
-        cx.new(|cx| SettingsView::new(window, cx).on_keep_pane())
-    })?;
-    capture(&mut cx, keep.into())?.save(out.join("settings-keep.png"))?;
-    close(&mut cx, keep.into());
+    let hooks = cx.open_window(
+        size(px(crate::settings::WIDTH), px(crate::settings::HEIGHT)),
+        |window, cx| cx.new(|cx| SettingsView::new(window, cx).on_hooks_pane()),
+    )?;
+    capture(&mut cx, hooks.into())?.save(out.join("settings-hooks.png"))?;
+    close(&mut cx, hooks.into());
 
     std::fs::remove_dir_all(&dir).ok();
     println!("snapshots in {}", out.display());
-    Ok(())
-}
-
-/// A hook named "cerebri" in the snapshot's own folder, and two kept copies.
-fn keep_sample(cx: &mut HeadlessAppContext, dir: &Path) -> Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    let hooks = dir.join("hooks");
-    std::fs::create_dir_all(&hooks)?;
-    let hook = hooks.join("cerebri");
-    std::fs::write(&hook, "#!/bin/sh\nexit 0\n")?;
-    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755))?;
-    cx.update(|cx| {
-        drive::keep(cx, "Meeting moved", true);
-        drive::keep(cx, "Salts that loosen", false);
-    });
     Ok(())
 }
 

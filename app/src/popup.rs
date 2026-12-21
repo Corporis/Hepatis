@@ -501,8 +501,6 @@ impl Render for Popup {
             selected: bool,
             icon: Option<Arc<gpui::Image>>,
             swatch: Option<gpui::Hsla>,
-            /// Kept (HEP-KEEP-004): a dot before the shortcut.
-            kept: bool,
         }
         let mut missing = Vec::new();
         let mut line = |row: &hepatis_core::history::Row<'_>| {
@@ -541,7 +539,6 @@ impl Render for Popup {
                         let c = |v: u8| v as f32 / 255.0;
                         gpui::Rgba { r: c(r), g: c(g), b: c(b), a: 1.0 }.into()
                     }),
-                kept: row.item.kept_at.is_some(),
             }
         };
         let pinned: Vec<Line> = app.history.pinned_rows().iter().map(&mut line).collect();
@@ -571,44 +568,30 @@ impl Render for Popup {
                     };
                     let icon_side = px(layout::APP_ICON_SIZE as f32);
                     let swatch_side = px(layout::SWATCH_SIZE as f32);
-                    let row = self
-                        .row(line.target, line.selected, &theme, shell)
-                        .h(px(line.height as f32))
-                        .pl(if icons { px(layout::APP_ICON_LEADING as f32) } else { leading })
-                        .when(icons, |row| {
-                            row.child(
-                                div()
-                                    .flex_none()
-                                    .size(icon_side)
-                                    .mr(leading)
-                                    .children(line.icon.map(|icon| img(icon).size(icon_side))),
-                            )
-                        })
-                        .children(
-                            line.swatch.map(|color| {
+                    let row =
+                        self.row(line.target, line.selected, &theme, shell)
+                            .h(px(line.height as f32))
+                            .pl(if icons { px(layout::APP_ICON_LEADING as f32) } else { leading })
+                            .when(icons, |row| {
+                                row.child(
+                                    div()
+                                        .flex_none()
+                                        .size(icon_side)
+                                        .mr(leading)
+                                        .children(line.icon.map(|icon| img(icon).size(icon_side))),
+                                )
+                            })
+                            .children(line.swatch.map(|color| {
                                 div().flex_none().size(swatch_side).mr(px(5.0)).bg(color)
-                            }),
-                        )
-                        .child(content)
-                        .when(line.kept, |row| {
-                            let dot: gpui::Hsla =
-                                if line.selected { theme.on_accent.into() } else { theme.accent };
-                            row.child(
+                            }))
+                            .child(content)
+                            .children(line.shortcut.map(|shortcut| {
                                 div()
                                     .flex_none()
-                                    .size(px(layout::KEPT_MARK_SIZE as f32))
-                                    .mx(px(5.0))
-                                    .rounded_full()
-                                    .bg(dot),
-                            )
-                        })
-                        .children(line.shortcut.map(|shortcut| {
-                            div()
-                                .flex_none()
-                                .text_color(shortcut_color)
-                                .opacity(layout::SHORTCUT_OPACITY as f32)
-                                .child(shortcut)
-                        }));
+                                    .text_color(shortcut_color)
+                                    .opacity(layout::SHORTCUT_OPACITY as f32)
+                                    .child(shortcut)
+                            }));
                     rows.push(row);
                 }
             };

@@ -4,7 +4,6 @@
 use crate::footer::{self, Entry};
 use crate::history::{Added, History, Row};
 use crate::item::Reading;
-use crate::keep::{DoubleCopy, Intent};
 use crate::keys::{Chord, ItemAction, Key, Mods};
 use crate::pasteboard as pb;
 use crate::settings::{PopupPosition, Settings};
@@ -46,26 +45,6 @@ pub enum Effect {
     SaveSettings,
     /// The popup shortcut changed; the system-wide one must follow.
     HotkeyChanged,
-    /// An item was kept: show "Kept" with its title, let ⌘Z call
-    /// [`App::undo_keep`], and call [`App::keep_due`] with this token after
-    /// [`crate::keep::UNDO_MS`].
-    Kept {
-        id: i64,
-        token: u64,
-    },
-    /// The keep was taken back: hide the note, give ⌘Z back.
-    KeepUndone,
-    /// The keep stands: mark the item kept and hand it to the hooks.
-    RunHooks {
-        id: i64,
-        intent: Intent,
-    },
-    /// Wait for the app in front to put its copy on the pasteboard, read it,
-    /// then call [`App::keep_copy`] with `since`. `press`: press ⌘C first.
-    CopyThenKeep {
-        since: i64,
-        press: bool,
-    },
     /// Call [`App::preview_due`] with this token after the delay: the
     /// preview opens by itself unless something changed meanwhile.
     PreviewAfter {
@@ -96,14 +75,6 @@ pub enum EditorContent {
     Text { text: String, rich: bool, too_long: bool },
     /// An image or files.
     NotText,
-}
-
-/// A keep that ⌘Z can still take back.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct PendingKeep {
-    token: u64,
-    id: i64,
-    intent: Intent,
 }
 
 /// How the popup shortcut is being used.
@@ -137,9 +108,6 @@ pub struct App {
     /// The highlighted item as of the last event, to see it change.
     last_lead: Option<i64>,
     pick: Box<dyn FnMut(usize) -> usize>,
-    pending_keep: Option<PendingKeep>,
-    keep_token: u64,
-    double_copy: DoubleCopy,
 }
 
 impl App {
@@ -159,9 +127,6 @@ impl App {
             preview_token: 0,
             last_lead: None,
             pick,
-            pending_keep: None,
-            keep_token: 0,
-            double_copy: DoubleCopy::default(),
         }
     }
 
@@ -388,10 +353,6 @@ impl App {
             Chord::SelectCurrentItem => self.choose(mods),
             Chord::Close => vec![Effect::Close],
             Chord::TogglePreview => self.toggle_preview(),
-            Chord::Keep => match self.selection {
-                Some(Target::Item(id)) => self.keep(id, Intent::Explicit),
-                _ => Vec::new(),
-            },
             Chord::Ignored | Chord::Unknown => {
                 if let Some(id) = self.pressed_shortcut_item(key, mods) {
                     return Some(self.choose_row(id, mods));
@@ -804,7 +765,7 @@ impl App {
         }
         self.swap_clear_entry();
         if old.popup_shortcut != self.settings.popup_shortcut
-            || old.keep_shortcut != self.settings.keep_shortcut
+            || old.post_copy_shortcut != self.settings.post_copy_shortcut
         {
             effects.push(Effect::HotkeyChanged);
         }
@@ -838,73 +799,6 @@ impl App {
             effects.push(Effect::SaveSettings);
         }
         effects
-    }
-
-    // Keeping (spec/hooks.md, HEP-KEEP-*; not in Maccy).
-
-    /// Keeps an item, for ⌘Z to take back until [`App::keep_due`]. A keep
-    /// still pending stands at once.
-    fn keep(&mut self, id: i64, intent: Intent) -> Vec<Effect> {
-        let mut effects = self.commit_keep();
-        self.keep_token += 1;
-        self.pending_keep = Some(PendingKeep { token: self.keep_token, id, intent });
-        effects.push(Effect::Kept { id, token: self.keep_token });
-        effects
-    }
-
-    fn commit_keep(&mut self) -> Vec<Effect> {
-        match self.pending_keep.take() {
-            Some(keep) if self.history.get(keep.id).is_some() => {
-                vec![Effect::RunHooks { id: keep.id, intent: keep.intent }]
-            }
-            _ => Vec::new(),
-        }
-    }
-
-    /// The time to take a keep back has passed.
-    pub fn keep_due(&mut self, token: u64) -> Vec<Effect> {
-        if self.pending_keep.is_some_and(|keep| keep.token == token) {
-            return self.commit_keep();
-        }
-        Vec::new()
-    }
-
-    /// ⌘Z while "Kept" shows.
-    pub fn undo_keep(&mut self) -> Vec<Effect> {
-        match self.pending_keep.take() {
-            Some(_) => vec![Effect::KeepUndone],
-            None => Vec::new(),
-        }
-    }
-
-    /// The system-wide keep shortcut, pressed at `now`.
-    pub fn keep_shortcut_pressed(&mut self, now: i64) -> Vec<Effect> {
-        vec![Effect::CopyThenKeep { since: now, press: true }]
-    }
-
-    /// ⌘C went down anywhere at `now`. The second of two close together
-    /// keeps what they copied.
-    pub fn copy_key_pressed(&mut self, now: i64) -> Vec<Effect> {
-        if !self.settings.keep_on_double_copy {
-            return Vec::new();
-        }
-        match self.double_copy.pressed(now) {
-            Some(first) => vec![Effect::CopyThenKeep { since: first, press: false }],
-            None => Vec::new(),
-        }
-    }
-
-    /// The pasteboard was read after [`Effect::CopyThenKeep`]: keeps what was
-    /// copied since `since`. If nothing was, `or_latest` keeps the latest copy.
-    pub fn keep_copy(&mut self, since: i64, or_latest: bool) -> Vec<Effect> {
-        let item = self
-            .history
-            .latest_copied(Some(since))
-            .or_else(|| self.history.latest_copied(None).filter(|_| or_latest));
-        match item.map(|item| item.id) {
-            Some(id) => self.keep(id, Intent::Explicit),
-            None => Vec::new(),
-        }
     }
 
     /// A copy the platform read off the pasteboard.
@@ -1502,85 +1396,9 @@ mod tests {
         assert_eq!(app.copy_text_clicked(), [Effect::WriteText("hello".into())]);
     }
 
-    // Keeping.
-
     #[test]
-    fn command_s_keeps_the_highlighted_item_once_the_undo_time_is_over() {
-        let mut app = app(&["a", "b"]);
-        let b = id(&app, "b");
-        assert_eq!(press(&mut app, Key::Char('s'), CMD), [Effect::Kept { id: b, token: 1 }]);
-        assert_eq!(app.keep_due(1), [Effect::RunHooks { id: b, intent: Intent::Explicit }]);
-        assert_eq!(app.keep_due(1), []);
-        assert_eq!(app.undo_keep(), []);
-    }
-
-    #[test]
-    fn command_z_takes_a_keep_back_before_anything_runs() {
-        let mut app = app(&["a"]);
-        press(&mut app, Key::Char('s'), CMD);
-        assert_eq!(app.undo_keep(), [Effect::KeepUndone]);
-        assert_eq!(app.keep_due(1), []);
-    }
-
-    #[test]
-    fn a_second_keep_lets_the_first_stand_at_once() {
-        let mut app = app(&["a", "b"]);
-        let (a, b) = (id(&app, "a"), id(&app, "b"));
-        press(&mut app, Key::Char('s'), CMD);
-        press(&mut app, Key::Down, Mods::NONE);
-        assert_eq!(
-            press(&mut app, Key::Char('s'), CMD),
-            [
-                Effect::RunHooks { id: b, intent: Intent::Explicit },
-                Effect::Kept { id: a, token: 2 }
-            ]
-        );
-        // The first one's time passing changes nothing now.
-        assert_eq!(app.keep_due(1), []);
-        assert_eq!(app.undo_keep(), [Effect::KeepUndone]);
-    }
-
-    #[test]
-    fn an_item_deleted_before_its_keep_stands_is_not_handed_on() {
-        let mut app = app(&["a", "b"]);
-        press(&mut app, Key::Char('s'), CMD);
-        press(&mut app, Key::Delete, OPT);
-        assert_eq!(app.keep_due(1), []);
-    }
-
-    #[test]
-    fn command_c_twice_asks_for_the_copy_then_keeps_it() {
-        let mut app = app(&["a", "b", "c"]);
-        assert_eq!(app.copy_key_pressed(1_000), []);
-        assert_eq!(
-            app.copy_key_pressed(1_250),
-            [Effect::CopyThenKeep { since: 1_000, press: false }]
-        );
-        app.settings.keep_on_double_copy = false;
-        assert_eq!(app.copy_key_pressed(2_000), []);
-        assert_eq!(app.copy_key_pressed(2_100), []);
-    }
-
-    #[test]
-    fn the_keep_shortcut_presses_copy_first() {
-        let mut app = app(&["a"]);
-        assert_eq!(app.keep_shortcut_pressed(5), [Effect::CopyThenKeep { since: 5, press: true }]);
-    }
-
-    #[test]
-    fn what_was_copied_since_is_kept_or_else_the_latest_copy_if_asked() {
-        // The helper copies a, b, c at times 0, 1, 2.
-        let mut app = app(&["a", "b", "c"]);
-        let c = id(&app, "c");
-        assert_eq!(app.keep_copy(2, false), [Effect::Kept { id: c, token: 1 }]);
-        app.undo_keep();
-        assert_eq!(app.keep_copy(10, false), []);
-        assert_eq!(app.keep_copy(10, true), [Effect::Kept { id: c, token: 2 }]);
-    }
-
-    #[test]
-    fn command_s_is_not_given_to_a_pin() {
+    fn command_s_is_available_for_pins() {
         let app = app(&["a"]);
-        assert!(!crate::pins::supported(&app.settings).contains(&"s".to_string()));
+        assert!(crate::pins::supported(&app.settings).contains(&"s".to_string()));
     }
 }

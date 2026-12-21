@@ -1,9 +1,9 @@
 //! The settings window: Maccy's five panes — General, Storage, Appearance,
-//! Ignore, Advanced — with its labels, and Keep, which is Hepatis's own
-//! (keep.rs). Every control writes through `shell::change_settings`, so a
+//! Ignore, Advanced — with its labels, and Hooks, which is Hepatis's own
+//! (hooks.rs). Every control writes through `shell::change_settings`, so a
 //! change takes effect at once.
 
-mod keep;
+mod hooks;
 
 use gpui::{
     AppContext, ClickEvent, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement,
@@ -18,19 +18,20 @@ use hepatis_core::settings::{
 };
 use hepatis_macos::{desktop, system};
 
+use crate::corporis_form::{self, Form, Tab};
 use crate::field::TextField;
 use crate::hotkey::{key_of, mods_of};
 use crate::shell::{self, Shell};
 use crate::theme::Theme;
 
-pub const WIDTH: f32 = 560.0;
-pub const HEIGHT: f32 = 540.0;
+pub const WIDTH: f32 = 780.0;
+pub const HEIGHT: f32 = 580.0;
 const LABEL_WIDTH: f32 = 150.0;
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Pane {
     General,
-    Keep,
+    Hooks,
     Storage,
     Appearance,
     Ignore,
@@ -39,7 +40,7 @@ enum Pane {
 
 const PANES: [(Pane, &str); 6] = [
     (Pane::General, "General"),
-    (Pane::Keep, "Keep"),
+    (Pane::Hooks, "Hooks"),
     (Pane::Storage, "Storage"),
     (Pane::Appearance, "Appearance"),
     (Pane::Ignore, "Ignore"),
@@ -66,8 +67,7 @@ enum Recorder {
     Pin,
     Delete,
     Preview,
-    Keep,
-    KeepItem,
+    Hooks,
 }
 
 impl Recorder {
@@ -77,14 +77,14 @@ impl Recorder {
             Recorder::Pin => &mut settings.pin_shortcut,
             Recorder::Delete => &mut settings.delete_shortcut,
             Recorder::Preview => &mut settings.preview_shortcut,
-            Recorder::Keep => &mut settings.keep_shortcut,
-            Recorder::KeepItem => &mut settings.keep_item_shortcut,
+            Recorder::Hooks => &mut settings.post_copy_shortcut,
         }
     }
 }
 
 pub struct SettingsView {
     focus: FocusHandle,
+    logo: std::sync::Arc<gpui::Image>,
     pane: Pane,
     ignore_tab: IgnoreTab,
     /// The pop-up button whose menu is showing.
@@ -143,6 +143,10 @@ impl SettingsView {
         window.focus(&focus, cx);
         Self {
             focus,
+            logo: std::sync::Arc::new(gpui::Image::from_bytes(
+                gpui::ImageFormat::Png,
+                include_bytes!("../../assets/logo.png").to_vec(),
+            )),
             pane: Pane::General,
             ignore_tab: IgnoreTab::Applications,
             open_picker: None,
@@ -155,10 +159,10 @@ impl SettingsView {
         }
     }
 
-    /// Opened on Settings › Keep, for the snapshots.
+    /// Opened on Settings › Hooks, for the snapshots.
     #[cfg(feature = "snapshot")]
-    pub fn on_keep_pane(mut self) -> Self {
-        self.pane = Pane::Keep;
+    pub fn on_hooks_pane(mut self) -> Self {
+        self.pane = Pane::Hooks;
         self
     }
 
@@ -167,9 +171,28 @@ impl SettingsView {
         cx.notify();
     }
 
+    fn choose(&mut self, pane: Pane, cx: &mut Context<Self>) {
+        self.pane = pane;
+        self.open_picker = None;
+        self.recording = None;
+        cx.notify();
+    }
+
     /// While a shortcut is being recorded, the next key with a modifier is it.
-    fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        let Some(recorder) = self.recording else { return };
+    fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(recorder) = self.recording else {
+            if let Some(next) = corporis_form::navigate(
+                event,
+                window,
+                cx,
+                &self.focus,
+                &PANES.map(|(pane, _)| pane),
+                self.pane,
+            ) {
+                self.choose(next, cx);
+            }
+            return;
+        };
         cx.stop_propagation();
         let Some(key) = key_of(&event.keystroke) else { return };
         let mods = mods_of(event.keystroke.modifiers);
@@ -801,7 +824,7 @@ fn note(text: impl Into<SharedString>, theme: &Theme) -> Div {
     div().text_size(px(11.0)).text_color(theme.secondary).child(text)
 }
 
-/// A row of segments, one chosen: the panes, and the tabs of Ignore.
+/// A row of segments for the tabs of Ignore.
 fn segments<T: Copy + PartialEq, L: Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static>(
     id: &'static str,
     options: &[(T, &'static str)],
@@ -836,36 +859,71 @@ impl Render for SettingsView {
         let shell = cx.global::<Shell>();
         let theme = Theme::of(window, shell.accent);
         let settings = shell.app.settings.clone();
-        let tabs = segments("pane", &PANES, self.pane, &theme, |pane| {
-            cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.pane = pane;
-                this.open_picker = None;
-                this.recording = None;
-                cx.notify();
-            })
+        let tabs = PANES.map(|(section, name)| {
+            let icon = match section {
+                Pane::General => "gearshape",
+                Pane::Hooks => "terminal",
+                Pane::Storage => "internaldrive",
+                Pane::Appearance => "paintpalette",
+                Pane::Ignore => "nosign",
+                Pane::Advanced => "slider.horizontal.3",
+            };
+            Tab { section, id: name.into(), title: t(name), icon }
         });
         let body = match self.pane {
             Pane::General => self.general(&settings, &theme, cx),
-            Pane::Keep => self.keep(&settings, &theme, cx),
+            Pane::Hooks => self.hooks(&settings, &theme, cx),
             Pane::Storage => self.storage(&settings, &theme, cx),
             Pane::Appearance => self.appearance(&settings, &theme, cx),
             Pane::Ignore => self.ignore(&settings, &theme, cx),
             Pane::Advanced => self.advanced(&settings, &theme, cx),
         };
-        div()
-            .id("settings")
-            .track_focus(&self.focus)
-            .on_key_down(cx.listener(Self::key_down))
-            .size_full()
-            .flex()
-            .flex_col()
-            .gap_4()
-            .p_4()
-            .bg(theme.window)
-            .text_color(theme.text)
-            .text_size(px(13.0))
-            .font_family(".SystemUIFont")
-            .child(div().flex().flex_none().justify_center().child(tabs))
-            .child(div().id("pane-body").flex_1().min_h_0().overflow_y_scroll().child(body))
+        // Resolve symbols before borrowing the view context for event listeners.
+        let icons = tabs.each_ref().map(|tab| {
+            let white = theme.dark || (tab.section == self.pane && self.focus.is_focused(window));
+            (tab.icon, cx.global::<Shell>().symbols.get(tab.icon, white))
+        });
+        Form {
+            name: "Hepatis",
+            version: env!("CARGO_PKG_VERSION"),
+            focus: &self.focus,
+            tabs: &tabs,
+            selected: self.pane,
+            window: theme.window,
+            sidebar: gpui::rgb(if theme.dark { 0x121720 } else { 0xe9edf3 }),
+            separator: theme.border,
+            text: theme.text,
+            secondary: theme.secondary,
+            accent: theme.accent.into(),
+            on_accent: theme.on_accent,
+            selection: theme.selection.into(),
+        }
+        .render(
+            gpui::img(self.logo.clone()).size(px(30.)),
+            |name, _| {
+                div()
+                    .size(px(18.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .children(
+                        icons
+                            .iter()
+                            .find(|(id, _)| *id == name)
+                            .and_then(|(_, icon)| icon.as_ref())
+                            .map(|(image, w, h)| {
+                                gpui::img(image.clone()).w(px(*w as f32)).h(px(*h as f32))
+                            }),
+                    )
+                    .into_any_element()
+            },
+            vec![body.into_any_element()],
+            Self::choose,
+            window,
+            cx,
+        )
+        .id("settings")
+        .on_key_down(cx.listener(Self::key_down))
+        .font_family(".SystemUIFont")
     }
 }

@@ -1,22 +1,17 @@
-//! Settings › Keep (spec/hooks.md, HEP-KEEP-*; not in Maccy): how a copy is
-//! kept, the hooks that get it, and how their latest runs went.
-
+//! User-installed hook programs and delivery history.
 use gpui::{
-    ClickEvent, Context, Div, InteractiveElement, ParentElement, Stateful,
-    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
+    ClickEvent, Context, Div, ParentElement, StatefulInteractiveElement, Styled, div,
+    prelude::FluentBuilder, px,
 };
 use hepatis_core::l10n::t;
 use hepatis_core::settings::Settings;
 use hepatis_core::store::{Run, RunState};
-use hepatis_macos::{hooks, keytap, system};
+use hepatis_macos::{hooks, system};
 
 use super::{Recorder, SettingsView, note, pane, row, separator_line};
 use crate::shell::{self, Shell};
 use crate::theme::Theme;
 
-/// System Settings › Privacy & Security › Input Monitoring.
-const INPUT_MONITORING_URL: &str =
-    "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent";
 /// The width of the controls beside the labels.
 const COLUMN_WIDTH: f32 = 340.0;
 /// How many runs the pane lists.
@@ -29,84 +24,33 @@ fn now_ms() -> i64 {
 }
 
 impl SettingsView {
-    pub(super) fn keep(&self, settings: &Settings, theme: &Theme, cx: &mut Context<Self>) -> Div {
+    pub(super) fn hooks(&self, settings: &Settings, theme: &Theme, cx: &mut Context<Self>) -> Div {
         let shell = cx.global::<Shell>();
         let folder = shell.hook_folder.clone();
         let installed = hooks::list(&folder);
         let runs = shell.app.history.store().runs(RUNS_SHOWN).unwrap_or_default();
-        let watching = shell::watching_copy(cx);
-
-        let double = Self::checkbox(
-            "double-copy",
-            "Keep with ⌘C pressed twice",
-            settings.keep_on_double_copy,
-            |s| s.keep_on_double_copy = !s.keep_on_double_copy,
-            theme,
-            cx,
-        );
-        let permission = (settings.keep_on_double_copy && !watching).then(|| {
-            div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(note(
-                    "Hepatis needs Input Monitoring to see ⌘C. It looks at ⌘C and nothing else.",
-                    theme,
-                ))
-                .child(link("input-monitoring", "Open Input Monitoring", theme).on_click(
-                    |_, _, _| {
-                        keytap::ask();
-                        system::open_url(INPUT_MONITORING_URL);
-                    },
-                ))
-        });
-
-        let hook_list = if installed.is_empty() {
-            div().child(note("No hooks yet.", theme))
-        } else {
-            div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .children(installed.iter().map(|name| div().child(name.clone())))
-        };
         let open_folder =
             Self::button("hook-folder", theme).child(t("Open Folder")).on_click(move |_, _, _| {
                 system::open_url(&format!("file://{}", folder.to_string_lossy()))
             });
 
+        let phases = hepatis_core::hook::Phase::ALL.map(|phase| {
+            let scripts =
+                installed.iter().filter(|name| phase.matches(name)).cloned().collect::<Vec<_>>();
+            let label = if scripts.is_empty() {
+                t("No hooks yet.").to_string()
+            } else {
+                scripts.join(", ")
+            };
+            row(phase.name(), div().w(px(COLUMN_WIDTH)).child(label))
+        });
         pane()
-            .child(row(
-                "Keep:",
-                self.recorder(Recorder::Keep, "keep", settings.keep_shortcut, theme, cx),
-            ))
-            .child(row(
-                "In the popup:",
-                self.recorder(Recorder::KeepItem, "keep-item", settings.keep_item_shortcut, theme, cx),
-            ))
-            .child(row(
-                "",
-                div().w(px(COLUMN_WIDTH)).flex().flex_col().gap_1().child(double).children(permission).child(note(
-                    "Copy and keep with the shortcut, or press ⌘C twice. For 3 seconds, ⌘Z takes it back.",
-                    theme,
-                )),
-            ))
+            .child(row("Post-copy shortcut", self.recorder(Recorder::Hooks,"post-copy",settings.post_copy_shortcut,theme,cx)))
+            .child(row("",div().w(px(COLUMN_WIDTH)).child(note("Only this shortcut runs post-copy on the current clipboard.",theme))))
             .child(separator_line(theme))
-            .child(row(
-                "Hooks:",
-                div()
-                    .w(px(COLUMN_WIDTH))
-                    .flex()
-                    .flex_col()
-                    .items_start()
-                    .gap_2()
-                    .child(hook_list)
-                    .child(open_folder)
-                    .child(note(
-                    "Each program in this folder gets every kept copy. Other apps put theirs here when you connect them.",
-                    theme,
-                )),
-            ))
+            .children(phases)
+            .child(row("",div().w(px(COLUMN_WIDTH)).flex().flex_col().items_start().gap_2().child(open_folder)
+                .child(note("Add executable scripts named by phase, e.g. pre-paste.check. Scripts run in filename order.",theme))))
             .when(!runs.is_empty(), |pane| {
                 pane.child(row("Recent:", self.runs(&runs, theme, cx)))
             })
@@ -174,8 +118,4 @@ impl SettingsView {
         });
         div().w(px(COLUMN_WIDTH)).flex().flex_col().gap_2().children(lines)
     }
-}
-
-fn link(id: &'static str, label: &'static str, theme: &Theme) -> Stateful<Div> {
-    div().id(id).text_color(theme.accent).cursor_pointer().child(t(label))
 }

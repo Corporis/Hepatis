@@ -1,6 +1,4 @@
-//! Keeping a copy that matters, and what is handed to the hooks the user
-//! installed (spec/hooks.md, HEP-KEEP-*; not in Maccy). Hepatis knows no
-//! receiver: it says what was kept, and a hook decides what that means.
+//! Hook phases, payloads and delivery outcomes.
 
 use base64::Engine;
 use serde_json::{Value, json};
@@ -9,46 +7,32 @@ use crate::item::{Item, Reading, percent_decode};
 use crate::pasteboard as pb;
 use crate::source::rfc3339_utc;
 
-/// Two ⌘C presses this close together keep the copy.
-pub const DOUBLE_COPY_MS: i64 = 400;
-/// How long the "Kept" note shows, and ⌘Z can take a keep back.
-pub const UNDO_MS: u64 = 3000;
 /// How long a hook may run before Hepatis stops waiting and tries later.
 pub const HOOK_TIMEOUT_MS: u64 = 30_000;
 
-/// Whether the user chose to keep it, or a rule did.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Intent {
-    Explicit,
-    Automatic,
+/// Executables use a phase prefix, for example post-copy.archive.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Phase {
+    PreCopy,
+    PostCopy,
+    PrePaste,
+    PostPaste,
 }
-
-impl Intent {
-    fn as_str(self) -> &'static str {
+impl Phase {
+    pub const ALL: [Self; 4] = [Self::PreCopy, Self::PostCopy, Self::PrePaste, Self::PostPaste];
+    pub fn name(self) -> &'static str {
         match self {
-            Intent::Explicit => "explicit",
-            Intent::Automatic => "automatic",
+            Self::PreCopy => "pre-copy",
+            Self::PostCopy => "post-copy",
+            Self::PrePaste => "pre-paste",
+            Self::PostPaste => "post-paste",
         }
     }
-}
-
-/// Tells a second ⌘C from a first.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct DoubleCopy {
-    last: Option<i64>,
-}
-
-impl DoubleCopy {
-    /// ⌘C went down at `at` (ms). Returns when the first of a pair went down,
-    /// if this press is the second; a third press starts a new pair.
-    pub fn pressed(&mut self, at: i64) -> Option<i64> {
-        match self.last.take() {
-            Some(first) if (0..=DOUBLE_COPY_MS).contains(&(at - first)) => Some(first),
-            _ => {
-                self.last = Some(at);
-                None
-            }
-        }
+    pub fn matches(self, name: &str) -> bool {
+        name == self.name()
+            || name
+                .strip_prefix(self.name())
+                .is_some_and(|rest| rest.starts_with('.') && rest.len() > 1)
     }
 }
 
@@ -76,10 +60,10 @@ fn is_link(text: &str) -> bool {
         && !text.chars().any(char::is_whitespace)
 }
 
-/// What a hook reads on standard input for a kept item (spec/hooks.md).
+/// What a hook reads on standard input for one action (spec/hooks.md).
 /// `reading` holds the item's data, with the text of its rich text when it
 /// has no plain text (only the platform can extract that).
-pub fn payload(item: &Item, reading: &Reading<'_>, intent: Intent, kept_at: i64) -> Vec<u8> {
+pub fn payload(item: &Item, reading: &Reading<'_>, phase: Phase, triggered_at: i64) -> Vec<u8> {
     let files: Vec<String> = reading
         .file_urls()
         .iter()
@@ -112,9 +96,9 @@ pub fn payload(item: &Item, reading: &Reading<'_>, intent: Intent, kept_at: i64)
         .filter(Value::is_object);
     let body = json!({
         "version": 1,
-        "event": "keep",
-        "intent": intent.as_str(),
-        "kept_at": rfc3339_utc(kept_at),
+        "event": phase.name(),
+        "intent": "explicit",
+        "triggered_at": rfc3339_utc(triggered_at),
         "key": key(item),
         "item": {
             "kind": kind,
@@ -181,42 +165,35 @@ mod tests {
             pin: None,
             title: "title".into(),
             contents: data.iter().map(Content::from).collect(),
-            kept_at: None,
         }
     }
 
     fn sent(data: &[Data]) -> Value {
         let item = item_of(data);
-        serde_json::from_slice(&payload(&item, &Reading::plain(data), Intent::Explicit, 2_000))
+        serde_json::from_slice(&payload(&item, &Reading::plain(data), Phase::PostCopy, 2_000))
             .unwrap()
     }
 
     #[test]
-    fn a_second_press_soon_after_the_first_is_a_double_copy() {
-        let mut double = DoubleCopy::default();
-        assert_eq!(double.pressed(1_000), None);
-        assert_eq!(double.pressed(1_300), Some(1_000));
-        // A third press starts again.
-        assert_eq!(double.pressed(1_500), None);
-        assert_eq!(double.pressed(2_500), None);
-        assert_eq!(double.pressed(2_900), Some(2_500));
-    }
-
-    #[test]
-    fn presses_far_apart_are_two_copies() {
-        let mut double = DoubleCopy::default();
-        assert_eq!(double.pressed(1_000), None);
-        assert_eq!(double.pressed(1_401), None);
-        assert_eq!(double.pressed(1_700), Some(1_401));
+    fn only_the_exact_phase_matches() {
+        for phase in Phase::ALL {
+            let file = format!("{}.example", phase.name());
+            assert_eq!(
+                Phase::ALL.into_iter().filter(|p| p.matches(&file)).collect::<Vec<_>>(),
+                [phase]
+            );
+            assert!(!phase.matches("unrelated"));
+            assert!(!phase.matches("post-copy-other"));
+        }
     }
 
     #[test]
     fn text_is_sent_with_what_is_known_of_it() {
         let body = sent(&[Data::new(pb::STRING, "hello")]);
         assert_eq!(body["version"], 1);
-        assert_eq!(body["event"], "keep");
+        assert_eq!(body["event"], "post-copy");
         assert_eq!(body["intent"], "explicit");
-        assert_eq!(body["kept_at"], "1970-01-01T00:00:02Z");
+        assert_eq!(body["triggered_at"], "1970-01-01T00:00:02Z");
         let item = &body["item"];
         assert_eq!(item["kind"], "text");
         assert_eq!(item["text"], "hello");
@@ -274,9 +251,9 @@ mod tests {
         let item = item_of(&data);
         let reading = Reading { data: &data, rtf_text: Some("hi"), html_text: None };
         let body: Value =
-            serde_json::from_slice(&payload(&item, &reading, Intent::Automatic, 0)).unwrap();
+            serde_json::from_slice(&payload(&item, &reading, Phase::PrePaste, 0)).unwrap();
         assert_eq!(body["item"]["text"], "hi");
-        assert_eq!(body["intent"], "automatic");
+        assert_eq!(body["event"], "pre-paste");
     }
 
     #[test]

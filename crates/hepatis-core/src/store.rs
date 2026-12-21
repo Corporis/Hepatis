@@ -9,8 +9,8 @@ use std::path::Path;
 use rusqlite::{Connection, OptionalExtension, params};
 use thiserror::Error;
 
+use crate::hook::{Outcome, retry_after_ms};
 use crate::item::{Content, Data, Hash, Item};
-use crate::keep::{Outcome, retry_after_ms};
 
 #[derive(Debug, Error)]
 pub enum StoreError {
@@ -166,8 +166,7 @@ impl Store {
         let mut items: Vec<Item> = self
             .db
             .prepare(
-                "SELECT id, application, first_copied_at, last_copied_at, number_of_copies, pin, title,
-                        kept_at
+                "SELECT id, application, first_copied_at, last_copied_at, number_of_copies, pin, title
                  FROM items ORDER BY id",
             )?
             .query_map([], |row| {
@@ -180,7 +179,6 @@ impl Store {
                     pin: row.get(5)?,
                     title: row.get(6)?,
                     contents: Vec::new(),
-                    kept_at: row.get(7)?,
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;
@@ -205,9 +203,8 @@ impl Store {
     pub fn insert(&mut self, item: &mut Item, data: &[Data]) -> Result<()> {
         let tx = self.db.transaction()?;
         tx.execute(
-            "INSERT INTO items (application, first_copied_at, last_copied_at, number_of_copies, pin, title,
-                                kept_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            "INSERT INTO items (application, first_copied_at, last_copied_at, number_of_copies, pin, title)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![
                 item.application,
                 item.first_copied_at,
@@ -215,7 +212,6 @@ impl Store {
                 item.number_of_copies,
                 item.pin,
                 item.title,
-                item.kept_at
             ],
         )?;
         item.id = tx.last_insert_rowid();
@@ -229,7 +225,7 @@ impl Store {
     pub fn update(&mut self, item: &Item) -> Result<()> {
         self.db.execute(
             "UPDATE items SET application = ?2, first_copied_at = ?3, last_copied_at = ?4,
-                 number_of_copies = ?5, pin = ?6, title = ?7, kept_at = ?8 WHERE id = ?1",
+                 number_of_copies = ?5, pin = ?6, title = ?7 WHERE id = ?1",
             params![
                 item.id,
                 item.application,
@@ -238,7 +234,6 @@ impl Store {
                 item.number_of_copies,
                 item.pin,
                 item.title,
-                item.kept_at
             ],
         )?;
         Ok(())
@@ -436,7 +431,6 @@ mod tests {
             pin: None,
             title: title.into(),
             contents: Vec::new(),
-            kept_at: None,
         }
     }
 
@@ -536,28 +530,17 @@ mod tests {
         let store = Store::prepare(db).unwrap();
         let items = store.load().unwrap();
         assert_eq!(items[0].title, "old");
-        assert_eq!(items[0].kept_at, None);
         assert!(store.runs(10).unwrap().is_empty());
-    }
-
-    #[test]
-    fn the_kept_time_is_stored() {
-        let mut store = Store::in_memory().unwrap();
-        let mut item = new_item("a");
-        store.insert(&mut item, &[Data::new(pb::STRING, "a")]).unwrap();
-        item.kept_at = Some(42);
-        store.update(&item).unwrap();
-        assert_eq!(store.load().unwrap()[0].kept_at, Some(42));
     }
 
     #[test]
     fn a_run_waits_until_it_is_done() {
         let mut store = Store::in_memory().unwrap();
-        let id = store.add_run("cerebri", "a title", b"{}", 1_000).unwrap();
+        let id = store.add_run("example", "a title", b"{}", 1_000).unwrap();
         assert_eq!(store.next_run_at().unwrap(), Some(1_000));
         let due = store.due_runs(1_000).unwrap();
         assert_eq!(due.len(), 1);
-        assert_eq!(due[0].0.hook, "cerebri");
+        assert_eq!(due[0].0.hook, "example");
         assert_eq!(due[0].0.state, RunState::Waiting);
         assert_eq!(due[0].1, b"{}");
         assert!(store.due_runs(999).unwrap().is_empty());

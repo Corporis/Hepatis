@@ -3,6 +3,12 @@
 //! `hepatis-core`; this crate draws the popup and carries out the effects.
 
 #[cfg(target_os = "macos")]
+mod corporis_form;
+#[cfg(target_os = "macos")]
+mod corporis_tray;
+#[cfg(target_os = "macos")]
+mod corporis_window;
+#[cfg(target_os = "macos")]
 mod field;
 #[cfg(target_os = "macos")]
 mod hotkey;
@@ -20,9 +26,6 @@ mod shell;
 mod snapshot;
 #[cfg(target_os = "macos")]
 mod theme;
-#[cfg(target_os = "macos")]
-mod toast;
-
 #[cfg(target_os = "macos")]
 fn main() {
     // `hepatis --snapshot <dir>`, built with `--features snapshot`.

@@ -119,7 +119,7 @@ note = "Built on a Mac in CI; not yet seen running."
 
 [[feature]]
 id = "HEP-POPUP-001"
-title = "The popup shortcut (default shift-cmd-V; Maccy's shift-cmd-C keeps, spec/hooks.md) opens and closes; held and pressed again it cycles, and letting go chooses"
+title = "The popup shortcut (default option-V) opens and closes; held and pressed again it cycles, and letting go chooses"
 status = "partial"
 evidence = "hepatis-core app::tests"
 note = "Built on a Mac in CI; not yet seen running."
@@ -311,52 +311,25 @@ note = "Not in Maccy, which has Application here; asked for by the owner on 2026
 
 [[feature]]
 id = "HEP-SOURCE-004"
-title = "Items can later go to Cerebri with their source"
-status = "partial"
-evidence = "hepatis-core keep::tests::the_source_goes_as_it_came"
-note = "Not in Maccy. Decided 2026-12-18: Hepatis knows no Cerebri. A kept copy goes to every hook with its dev.corporis.source (HEP-KEEP-*, spec/hooks.md); Cerebri installs the hook that takes it."
-
-# Keeping, beyond Maccy (spec/hooks.md): one gesture keeps a copy that
-# matters; what keeping does is left to hooks the user installs.
+title = "Hook payloads carry the clipboard source"
+status = "done"
+evidence = "hepatis-core hook::tests::the_source_goes_as_it_came"
 
 [[feature]]
-id = "HEP-KEEP-001"
-title = "cmd-C twice within 0.4 s anywhere keeps that copy, seen by a listen-only event tap on cmd-C alone (Input Monitoring)"
-status = "partial"
-evidence = "hepatis-core keep::tests::a_second_press_soon_after_the_first_is_a_double_copy; app::tests::command_c_twice_asks_for_the_copy_then_keeps_it; hepatis-macos keytap"
-note = "Not in Maccy. Not yet seen running. Hepatis's own presses are marked (kCGEventSourceUserData) and not counted. Off in Settings › Keep."
+id = "HEP-HOOK-001"
+title = "Only the post-copy shortcut dispatches post-copy programs, default shift-cmd-C"
+status = "done"
+evidence = "hook::tests::only_the_exact_phase_matches and settings::tests::history_and_post_copy_shortcuts"
 
 [[feature]]
-id = "HEP-KEEP-002"
-title = "shift-cmd-C anywhere presses cmd-C, then keeps what it copied, or the latest copy if nothing new came"
+id = "HEP-HOOK-002"
+title = "Pre-copy, pre-paste and post-paste hooks for history actions"
 status = "partial"
-evidence = "hepatis-core app::tests::the_keep_shortcut_presses_copy_first; app::tests::what_was_copied_since_is_kept_or_else_the_latest_copy_if_asked"
-note = "Not in Maccy, whose popup shortcut this was; the popup moved to shift-cmd-V, and a settings file from before is moved once (settings::tests::a_file_from_before_keeping_moves_the_popup_once). Not yet seen running."
+evidence = "app/src/shell.rs write_with_hooks and spec/hooks.md"
 
 [[feature]]
-id = "HEP-KEEP-003"
-title = "cmd-S in the popup keeps the highlighted item; s is no longer offered as a pin key"
+id = "HEP-HOOK-003"
+title = "A hook that prints retry, or takes over 30 s, is tried again after 10 s, 30 s, 1 min, 5 min, 15 min, then hourly, across restarts; Settings › Hooks lists the hooks and the latest runs, to retry or discard"
 status = "partial"
-evidence = "hepatis-core app::tests::command_s_keeps_the_highlighted_item_once_the_undo_time_is_over; app::tests::command_s_is_not_given_to_a_pin"
-note = "Not in Maccy. A pin already on s keeps its key; cmd-S keeps rather than choosing it."
-
-[[feature]]
-id = "HEP-KEEP-004"
-title = "A keep shows Kept and the title beside the pointer for 3 s, when cmd-Z takes it back before anything runs; a kept row carries a dot"
-status = "partial"
-evidence = "hepatis-core app::tests::command_z_takes_a_keep_back_before_anything_runs; app::tests::a_second_keep_lets_the_first_stand_at_once; layout::tests::the_kept_note_sits_below_right_of_the_pointer_and_on_screen; snapshot kept.png"
-note = "Not in Maccy. cmd-Z is a system-wide shortcut only while the note shows. Not yet seen running."
-
-[[feature]]
-id = "HEP-KEEP-005"
-title = "Every executable in ~/Library/Application Scripts/dev.corporis.hepatis runs once per kept copy, with the JSON of spec/hooks.md on standard input, through NSUserUnixTask"
-status = "partial"
-evidence = "hepatis-core keep::tests; hepatis-macos hooks::tests::a_hook_reads_its_input_and_its_answer_is_read; hooks::tests::a_large_input_does_not_stall"
-note = "Not in Maccy. Run by hand in tests, not yet from the sandboxed app."
-
-[[feature]]
-id = "HEP-KEEP-006"
-title = "A hook that prints retry, or takes over 30 s, is tried again after 10 s, 30 s, 1 min, 5 min, 15 min, then hourly, across restarts; Settings › Keep lists the hooks and the latest runs, to retry or discard"
-status = "partial"
-evidence = "hepatis-core store::tests::a_run_that_asks_is_tried_again_later; store::tests::a_failed_run_says_why_and_can_be_tried_again_or_discarded; store::tests::clearing_the_history_leaves_the_runs; hepatis-macos hooks::tests::a_hook_that_takes_too_long_is_given_up_on; snapshot settings-keep.png"
+evidence = "hepatis-core store::tests::a_run_that_asks_is_tried_again_later; store::tests::a_failed_run_says_why_and_can_be_tried_again_or_discarded; store::tests::clearing_the_history_leaves_the_runs; hepatis-macos hooks::tests::a_hook_that_takes_too_long_is_given_up_on; snapshot settings-hooks.png"
 note = "Not in Maccy. Runs carry their own copy of what they send, so clearing the history leaves them."

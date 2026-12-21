@@ -51,8 +51,6 @@ pub struct Item {
     pub pin: Option<String>,
     pub title: String,
     pub contents: Vec<Content>,
-    /// When the user kept it (HEP-KEEP-*), Unix milliseconds.
-    pub kept_at: Option<i64>,
 }
 
 impl Item {
@@ -281,7 +279,6 @@ mod tests {
             pin: None,
             title: String::new(),
             contents,
-            kept_at: None,
         }
     }
 

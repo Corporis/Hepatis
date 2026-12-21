@@ -11,8 +11,6 @@ pub const SEARCH_FIELD_HEIGHT: f64 = 23.0;
 pub const SEARCH_ICON_SIZE: f64 = 11.0;
 pub const APP_ICON_SIZE: f64 = 15.0;
 pub const SWATCH_SIZE: f64 = 12.0;
-/// The dot of a kept row (HEP-KEEP-004; not in Maccy).
-pub const KEPT_MARK_SIZE: f64 = 6.0;
 pub const THUMBNAIL_MAX_WIDTH: f64 = 340.0;
 pub const ROW_TRAILING_PADDING: f64 = 10.0;
 /// Above and below a thumbnail in its row.
@@ -240,28 +238,6 @@ pub fn remembered_position(frame: Rect, content_width: f64, screen: Rect) -> (f6
     (anchor_x / screen.width, anchor_y / screen.height)
 }
 
-/// The "Kept" note (HEP-KEEP-*; not in Maccy).
-pub const KEPT_NOTE_SIZE: Size = Size { width: 280.0, height: 54.0 };
-/// How far from the pointer the note sits, right and below.
-const KEPT_NOTE_OFFSET: f64 = 16.0;
-
-/// The bottom-left corner of the "Kept" note: right of and below the
-/// pointer, inside the visible screen.
-pub fn kept_note_origin(mouse: Point, screen: Option<Rect>) -> Point {
-    let size = KEPT_NOTE_SIZE;
-    let mut at =
-        Point { x: mouse.x + KEPT_NOTE_OFFSET, y: mouse.y - KEPT_NOTE_OFFSET - size.height };
-    if let Some(screen) = screen {
-        at.x = at.x.min(screen.max_x() - size.width).max(screen.x);
-        if at.y < screen.y {
-            // No room below: above the pointer.
-            at.y = mouse.y + KEPT_NOTE_OFFSET;
-        }
-        at.y = at.y.min(screen.max_y() - size.height).max(screen.y);
-    }
-    at
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -364,17 +340,5 @@ mod tests {
         // Open on the left: the left edge is.
         assert_eq!(resized(900.0, 5.0, Some(true), 450.0, 400.0), (450.0, 450.0));
         assert_eq!(resized(500.0, 495.0, Some(true), 450.0, 400.0), (200.0, 400.0));
-    }
-
-    #[test]
-    fn the_kept_note_sits_below_right_of_the_pointer_and_on_screen() {
-        let screen = Some(Rect::new(0.0, 0.0, 1000.0, 800.0));
-        let size = KEPT_NOTE_SIZE;
-        let at = kept_note_origin(Point { x: 100.0, y: 500.0 }, screen);
-        assert_eq!(at, Point { x: 116.0, y: 500.0 - 16.0 - size.height });
-        // At the right edge it moves left; at the bottom it goes above.
-        let at = kept_note_origin(Point { x: 990.0, y: 10.0 }, screen);
-        assert_eq!(at, Point { x: 1000.0 - size.width, y: 26.0 });
-        assert_eq!(kept_note_origin(Point { x: 5.0, y: 5.0 }, None).x, 21.0);
     }
 }

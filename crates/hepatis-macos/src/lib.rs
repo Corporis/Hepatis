@@ -1,5 +1,5 @@
 //! What macOS does for Hepatis: reading and writing the pasteboard, pressing
-//! ⌘V in the app in front, seeing ⌘C, running the user's hooks, and the
+//! ⌘V in the app in front, running the user's hooks, and the
 //! screens and pointer the popup is placed by. The only crate with
 //! `unsafe`, one module at a time.
 //!
@@ -11,7 +11,6 @@ pub mod desktop;
 pub mod editor;
 pub mod hooks;
 pub mod image;
-pub mod keytap;
 pub mod paste;
 pub mod pasteboard;
 pub mod status;
