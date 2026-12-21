@@ -45,7 +45,7 @@ pub fn draw(out: &Path) -> Result<()> {
     let mut settings = Settings::default();
     settings.clamp();
     let history = History::load(Store::open(&dir.join("history.db"))?, &mut settings)?;
-    let app = hepatis_core::App::new(history, settings, Box::new(|_| 0));
+    let app = hepatis_core::App::new(history, settings);
 
     let platform = gpui_platform::current_platform(true);
     let mut cx = HeadlessAppContext::with_platform(

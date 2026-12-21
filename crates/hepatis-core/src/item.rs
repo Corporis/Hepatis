@@ -47,7 +47,7 @@ pub struct Item {
     pub first_copied_at: i64,
     pub last_copied_at: i64,
     pub number_of_copies: u32,
-    /// The key that selects this item while pinned.
+    /// None for an ordinary copy, Some("") for a pin without a shortcut.
     pub pin: Option<String>,
     pub title: String,
     pub contents: Vec<Content>,

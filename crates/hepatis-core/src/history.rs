@@ -61,7 +61,7 @@ impl History {
             found_unpinned: Vec::new(),
             session: HashMap::new(),
         };
-        let assigned: Vec<String> = history.pinned.iter().filter_map(|i| i.pin.clone()).collect();
+        let assigned: Vec<String> = history.pinned.iter().map(pin_order_key).collect();
         pins::reconcile(&mut settings.pin_order, &assigned);
         history.order_pins(settings);
         history.limit(settings.history_size)?;
@@ -267,16 +267,17 @@ impl History {
 
     fn order_pins(&mut self, settings: &Settings) {
         let place = |item: &Item| {
-            let pin = item.pin.as_deref().unwrap_or_default();
-            settings.pin_order.iter().position(|p| p == pin).unwrap_or(usize::MAX)
+            let pin = pin_order_key(item);
+            settings.pin_order.iter().position(|p| *p == pin).unwrap_or(usize::MAX)
         };
         self.pinned.sort_by_key(place);
     }
 
     pub fn delete(&mut self, id: i64, settings: &mut Settings) -> Result<()> {
         let Some(item) = self.take(id) else { return Ok(()) };
-        if let Some(pin) = &item.pin {
-            settings.pin_order.retain(|p| p != pin);
+        if item.is_pinned() {
+            let key = pin_order_key(&item);
+            settings.pin_order.retain(|p| *p != key);
         }
         self.forget(id);
         self.store.delete(id)
@@ -302,32 +303,16 @@ impl History {
         self.store.delete_all()
     }
 
-    /// Pins an item to a key picked from those still free, or unpins it.
-    /// `pick` chooses among `n` free keys. The search is cleared.
-    pub fn toggle_pin(
-        &mut self,
-        id: i64,
-        settings: &mut Settings,
-        pick: &mut dyn FnMut(usize) -> usize,
-    ) -> Result<()> {
+    /// Pinning is explicit and does not reserve a keyboard shortcut.
+    pub fn toggle_pin(&mut self, id: i64, settings: &mut Settings) -> Result<()> {
         let Some(mut item) = self.take(id) else { return Ok(()) };
-        match item.pin.take() {
-            Some(pin) => settings.pin_order.retain(|p| *p != pin),
-            None => {
-                let assigned: Vec<&str> =
-                    self.pinned.iter().filter_map(|i| i.pin.as_deref()).collect();
-                let free = pins::available(settings, &assigned);
-                // With every key taken the item is pinned without one.
-                let pin = if free.is_empty() {
-                    String::new()
-                } else {
-                    free[pick(free.len()).min(free.len() - 1)].clone()
-                };
-                if !pin.is_empty() {
-                    settings.pin_order.push(pin.clone());
-                }
-                item.pin = Some(pin);
-            }
+        if item.is_pinned() {
+            let key = pin_order_key(&item);
+            settings.pin_order.retain(|p| *p != key);
+            item.pin = None;
+        } else {
+            item.pin = Some(String::new());
+            settings.pin_order.push(pin_order_key(&item));
         }
         self.store.update(&item)?;
         if item.is_pinned() {
@@ -348,17 +333,17 @@ impl History {
     pub fn set_pin(&mut self, id: i64, pin: &str, settings: &mut Settings) -> Result<()> {
         let offered = pins::supported(settings).iter().any(|p| p == pin);
         let taken = self.pinned.iter().any(|i| i.id != id && i.pin.as_deref() == Some(pin));
-        if !offered || taken {
+        if !pin.is_empty() && (!offered || taken) {
             return Ok(());
         }
         let Some(mut item) = self.take(id) else { return Ok(()) };
-        match item.pin.replace(pin.to_string()) {
-            Some(old) if old == pin => {}
-            Some(old) => match settings.pin_order.iter().position(|p| *p == old) {
-                Some(at) => settings.pin_order[at] = pin.to_string(),
-                None => settings.pin_order.push(pin.to_string()),
-            },
-            None => settings.pin_order.push(pin.to_string()),
+        let old = pin_order_key(&item);
+        item.pin = Some(pin.to_string());
+        let new = pin_order_key(&item);
+        if let Some(at) = settings.pin_order.iter().position(|p| *p == old) {
+            settings.pin_order[at] = new;
+        } else {
+            settings.pin_order.push(new);
         }
         self.store.update(&item)?;
         self.pinned.push(item);
@@ -373,7 +358,7 @@ impl History {
         if !self.query.is_empty() {
             return;
         }
-        let order: Vec<String> = self.pinned.iter().filter_map(|i| i.pin.clone()).collect();
+        let order: Vec<String> = self.pinned.iter().map(pin_order_key).collect();
         settings.pin_order = pins::moved(&order, from, to);
         self.order_pins(settings);
     }
@@ -490,6 +475,11 @@ impl History {
     }
 }
 
+// Keep legacy letter-based ordering, but distinguish pins with no shortcut.
+fn pin_order_key(item: &Item) -> String {
+    item.pin.clone().filter(|p| !p.is_empty()).unwrap_or_else(|| format!("#{}", item.id))
+}
+
 fn pin_key(item: &Item) -> Option<Key> {
     item.pin.as_deref()?.chars().next().map(Key::char)
 }
@@ -553,7 +543,7 @@ mod tests {
         }
 
         fn pin(&mut self, id: i64) {
-            self.history.toggle_pin(id, &mut self.settings, &mut |_| 0).unwrap();
+            self.history.toggle_pin(id, &mut self.settings).unwrap();
         }
     }
 
@@ -636,17 +626,34 @@ mod tests {
     }
 
     #[test]
-    fn pinning_gives_a_key_and_moves_the_row_to_the_pins() {
+    fn pinning_moves_the_row_without_a_shortcut() {
         let mut f = Fixture::new();
         let a = f.copy("a");
         f.copy("b");
         f.pin(a.id);
         assert_eq!(f.titles(), ["a", "b"]);
-        assert_eq!(f.history.get(a.id).unwrap().pin.as_deref(), Some("b"));
-        assert_eq!(f.settings.pin_order, ["b"]);
-        assert_eq!(f.history.pinned_rows()[0].key, Some(Key::Char('b')));
+        assert_eq!(f.history.get(a.id).unwrap().pin.as_deref(), Some(""));
+        assert_eq!(f.settings.pin_order, [format!("#{}", a.id)]);
+        assert_eq!(f.history.pinned_rows()[0].key, None);
         f.settings.pin_to = PinTo::Bottom;
         assert_eq!(f.titles(), ["b", "a"]);
+    }
+
+    #[test]
+    fn copies_are_unpinned_and_removing_a_shortcut_preserves_order() {
+        let mut f = Fixture::new();
+        let a = f.copy("a");
+        let b = f.copy("b");
+        assert!(f.history.pinned_rows().is_empty());
+        f.pin(a.id);
+        f.pin(b.id);
+        f.history.set_pin(a.id, "k", &mut f.settings).unwrap();
+        assert_eq!(f.history.pinned_rows()[0].key, Some(Key::Char('k')));
+        f.history.set_pin(a.id, "", &mut f.settings).unwrap();
+        assert!(f.history.pinned_rows().iter().all(|r| r.key.is_none()));
+        assert_eq!(f.titles(), ["a", "b"]);
+        f.pin(a.id);
+        assert_eq!(f.settings.pin_order.len(), 1);
     }
 
     #[test]
@@ -666,7 +673,7 @@ mod tests {
         let a = f.copy("a");
         let b = f.copy("b");
         f.pin(a.id);
-        f.history.toggle_pin(b.id, &mut f.settings, &mut |_| 0).unwrap();
+        f.history.toggle_pin(b.id, &mut f.settings).unwrap();
         f.copy("a");
         assert_eq!(f.titles(), ["a", "b"]);
         assert_eq!(f.history.get(a.id).unwrap().number_of_copies, 2);
@@ -764,11 +771,11 @@ mod tests {
     fn deleting_a_pin_frees_its_key() {
         let mut f = Fixture::new();
         let a = f.copy("a");
-        f.pin(a.id);
+        f.history.set_pin(a.id, "b", &mut f.settings).unwrap();
         f.history.delete(a.id, &mut f.settings).unwrap();
         assert!(f.settings.pin_order.is_empty());
         let b = f.copy("b");
-        f.pin(b.id);
+        f.history.set_pin(b.id, "b", &mut f.settings).unwrap();
         assert_eq!(f.history.get(b.id).unwrap().pin.as_deref(), Some("b"));
     }
 
@@ -824,7 +831,7 @@ mod tests {
                 history.add(&Reading::plain(&data), None, n as i64, n as i64, &settings).unwrap();
             }
             let id = history.rows(PinTo::Top)[2].item.id;
-            history.toggle_pin(id, &mut settings, &mut |_| 0).unwrap();
+            history.toggle_pin(id, &mut settings).unwrap();
         }
         settings.history_size = 1;
         settings.pin_order = vec!["stale".into()];
@@ -832,7 +839,7 @@ mod tests {
         let titles: Vec<&str> =
             history.rows(PinTo::Top).iter().map(|r| r.item.title.as_str()).collect();
         assert_eq!(titles, ["a", "c"]);
-        assert_eq!(settings.pin_order, ["b"]);
+        assert_eq!(settings.pin_order, [pin_order_key(history.pinned_rows()[0].item)]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

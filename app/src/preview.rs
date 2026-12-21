@@ -274,9 +274,6 @@ pub fn render(
     lines.push(
         info("Last copy time:", desktop::date_time(item.last_copied_at), theme).into_any_element(),
     );
-    lines.push(
-        info("Number of copies:", item.number_of_copies.to_string(), theme).into_any_element(),
-    );
 
     div()
         .size_full()

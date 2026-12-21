@@ -101,10 +101,11 @@ pub fn open(view: NonNull<c_void>, spec: &Spec<'_>, done: impl Fn(Option<Answer>
                 initWithFrame: rect(LABEL + 6.0, top - 2.0, 220.0, ROW + 2.0),
                 pullsDown: false
             ];
-            let titles: Vec<Retained<NSString>> = keys.iter().map(|k| s(k)).collect();
+            let label = |k: &str| s(if k.is_empty() { "—" } else { k });
+            let titles: Vec<Retained<NSString>> = keys.iter().map(|k| label(k)).collect();
             let titles = NSArray::from_retained_slice(&titles);
             let _: () = msg_send![&*button, addItemsWithTitles: &*titles];
-            let _: () = msg_send![&*button, selectItemWithTitle: &*s(current)];
+            let _: () = msg_send![&*button, selectItemWithTitle: &*label(current)];
             let _: () = msg_send![&*accessory, addSubview: &*button];
             button
         });
@@ -161,7 +162,7 @@ pub fn open(view: NonNull<c_void>, spec: &Spec<'_>, done: impl Fn(Option<Answer>
             let title_text: Retained<NSString> = msg_send![&*title, stringValue];
             let pin = key.as_ref().and_then(|button| {
                 let chosen: Option<Retained<NSString>> = msg_send![&**button, titleOfSelectedItem];
-                chosen.map(|c| c.to_string())
+                chosen.map(|c| c.to_string()).map(|k| if k == "—" { String::new() } else { k })
             });
             let text = text_view.as_ref().and_then(|view| {
                 let now: Retained<NSString> = msg_send![&**view, string];

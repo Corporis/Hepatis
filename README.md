@@ -43,8 +43,8 @@ See [the hook contract](spec/hooks.md) for script names and input.
 ## Find it by typing
 
 Start typing and the list narrows to what matches, exactly, fuzzily, or by
-regular expression. Pin the things you paste every day to their own key, so they
-are always at the top.
+regular expression. Press ⌥P to pin or unpin an item. New pins have no shortcut.
+Use Edit to assign a key or choose — to remove it.
 
 <p align="center">
   <img src="docs/media/search.png" alt="Typing th narrows the history to two copies, with the matches in bold" width="520" />

@@ -107,12 +107,10 @@ pub struct App {
     preview_token: u64,
     /// The highlighted item as of the last event, to see it change.
     last_lead: Option<i64>,
-    pick: Box<dyn FnMut(usize) -> usize>,
 }
 
 impl App {
-    /// `pick` chooses one of `n` free keys for a new pin.
-    pub fn new(history: History, settings: Settings, pick: Box<dyn FnMut(usize) -> usize>) -> Self {
+    pub fn new(history: History, settings: Settings) -> Self {
         Self {
             settings,
             history,
@@ -126,7 +124,6 @@ impl App {
             preview_suppressed: false,
             preview_token: 0,
             last_lead: None,
-            pick,
         }
     }
 
@@ -566,11 +563,14 @@ impl App {
                 .filter_map(|row| row.item.pin.as_deref())
                 .collect();
             let mut keys = crate::pins::available(&self.settings, &assigned);
-            keys.push(pin.clone());
+            if !pin.is_empty() {
+                keys.push(pin.clone());
+            }
             keys.sort_by(|a, b| {
                 let letter = |s: &String| s.chars().next().is_some_and(char::is_alphabetic);
                 letter(b).cmp(&letter(a)).then_with(|| a.cmp(b))
             });
+            keys.insert(0, String::new());
             (pin, keys)
         });
         let content = if (plain || rich) && !image && !files {
@@ -777,7 +777,7 @@ impl App {
 
     fn toggle_pin(&mut self) -> Vec<Effect> {
         let Some(Target::Item(id)) = self.selection else { return Vec::new() };
-        match self.history.toggle_pin(id, &mut self.settings, &mut self.pick) {
+        match self.history.toggle_pin(id, &mut self.settings) {
             Ok(()) => vec![Effect::SaveSettings, Effect::ScrollTo(id)],
             Err(error) => vec![Effect::Failed(error.to_string())],
         }
@@ -839,7 +839,7 @@ mod tests {
     fn app(copies: &[&str]) -> App {
         let mut settings = Settings::default();
         let history = History::load(Store::in_memory().unwrap(), &mut settings).unwrap();
-        let mut app = App::new(history, settings, Box::new(|_| 0));
+        let mut app = App::new(history, settings);
         for (n, text) in copies.iter().enumerate() {
             let data = [Data::new(pb::STRING, *text)];
             app.copied(&Reading::plain(&data), None, n as i64, n as i64).unwrap();
@@ -986,13 +986,16 @@ mod tests {
     }
 
     #[test]
-    fn pinning_gives_the_row_a_letter_that_chooses_it() {
+    fn only_an_explicit_key_chooses_a_pin() {
         let mut app = app(&["a", "b"]);
         let b = id(&app, "b");
         assert_eq!(
             press(&mut app, Key::Char('p'), OPT),
             [Effect::SaveSettings, Effect::ScrollTo(b)]
         );
+        assert_eq!(app.rows()[0].key, None);
+        assert_eq!(app.key_down(Key::Char('k'), Mods::COMMAND), None);
+        app.edited(b, None, Some("b"), None);
         assert_eq!(app.rows()[0].key, Some(Key::Char('b')));
         assert_eq!(
             press(&mut app, Key::Char('b'), OPT),
@@ -1116,7 +1119,7 @@ mod tests {
     fn holding_the_modifiers_and_pressing_again_cycles_then_chooses() {
         let mut settings = Settings::default();
         let history = History::load(Store::in_memory().unwrap(), &mut settings).unwrap();
-        let mut app = App::new(history, settings, Box::new(|_| 0));
+        let mut app = App::new(history, settings);
         for (n, text) in ["a", "b", "c"].iter().enumerate() {
             let data = [Data::new(pb::STRING, *text)];
             app.copied(&Reading::plain(&data), None, n as i64, n as i64).unwrap();
@@ -1139,7 +1142,7 @@ mod tests {
     fn cycling_wraps_from_the_end_to_the_top() {
         let mut settings = Settings { show_footer: false, ..Settings::default() };
         let history = History::load(Store::in_memory().unwrap(), &mut settings).unwrap();
-        let mut app = App::new(history, settings, Box::new(|_| 0));
+        let mut app = App::new(history, settings);
         for (n, text) in ["a", "b"].iter().enumerate() {
             let data = [Data::new(pb::STRING, *text)];
             app.copied(&Reading::plain(&data), None, n as i64, n as i64).unwrap();
@@ -1194,7 +1197,7 @@ mod tests {
     fn auto_preview(copies: &[&str]) -> App {
         let mut settings = Settings::default();
         let history = History::load(Store::in_memory().unwrap(), &mut settings).unwrap();
-        let mut app = App::new(history, settings, Box::new(|_| 0));
+        let mut app = App::new(history, settings);
         for (n, text) in copies.iter().enumerate() {
             let data = [Data::new(pb::STRING, *text)];
             app.copied(&Reading::plain(&data), None, n as i64, n as i64).unwrap();
@@ -1338,7 +1341,7 @@ mod tests {
         assert_eq!(editor.title, "two");
         assert!(editor.title_editable);
         let (pin, keys) = editor.pin.clone().unwrap();
-        assert_eq!(pin, "b");
+        assert_eq!(pin, "");
         assert!(keys.contains(&"b".to_string()) && keys.contains(&"c".to_string()));
         assert!(
             matches!(&editor.content, EditorContent::Text { text, rich: false, too_long: false } if text == "two")

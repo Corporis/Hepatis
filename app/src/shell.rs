@@ -152,7 +152,7 @@ pub(crate) mod drive {
         let id =
             app.rows().iter().find(|row| row.item.title.starts_with(text)).map(|row| row.item.id);
         if let Some(id) = id {
-            let _ = app.history.toggle_pin(id, &mut app.settings, &mut |_| 0);
+            let _ = app.history.toggle_pin(id, &mut app.settings);
         }
     }
 
@@ -212,9 +212,7 @@ pub fn run() {
             std::process::exit(1);
         }
     };
-    // Which free key a new pin gets is left to chance, as in Maccy.
-    let pick = Box::new(|n: usize| now_ms() as usize % n.max(1));
-    let app = hepatis_core::App::new(history, settings, pick);
+    let app = hepatis_core::App::new(history, settings);
 
     let (commands, receiver) = async_channel::unbounded();
     gpui_platform::application().with_assets(popup::Assets).run(move |cx| {

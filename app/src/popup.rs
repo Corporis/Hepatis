@@ -92,12 +92,12 @@ fn preview_needs(shell: &Shell) -> Option<f64> {
     let item = app.history.get(id)?;
     let image = shell.images.ready(id).map(|r| (f64::from(r.width), f64::from(r.height)));
     let image = image.or(item.has_image().then_some((1.0, 1.0)));
-    // First and last copy, number of copies; the Source and its rows when
+    // First and last copy; the Source and its rows when
     // opened; for an image its dimensions and size.
     let source = crate::preview::source_view(shell, item);
     let rows = if shell.source_open == Some(id) { source.rows.len() } else { 0 };
     let lines =
-        3 + usize::from(source.place.is_some()) + rows + if item.has_image() { 2 } else { 0 };
+        2 + usize::from(source.place.is_some()) + rows + if item.has_image() { 2 } else { 0 };
     Some(layout::preview_height(image, app.settings.preview_width - 24.0, lines))
 }
 
