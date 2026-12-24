@@ -4,7 +4,7 @@
 
 Early. The logic is written and tested: what is recorded, deduplication,
 search, pins, every key of the popup, the item editor, text recognition in
-images. The app is sandboxed for the Mac App Store and speaks English and
+images. The app speaks English and
 Chinese (simplified and traditional). It builds on a Mac and has not been
 used yet; [`spec/unresolved.md`](../spec/unresolved.md) lists what that first
 run has to show, and [`spec/features.toml`](../spec/features.toml) where it
@@ -16,17 +16,17 @@ still differs from Maccy.
 python3 scripts/check.py               # fmt, clippy -D warnings, tests, crate boundaries
 git config core.hooksPath .githooks    # run it before every commit
 cargo run -p hepatis                   # on a Mac
-scripts/bundle.sh                      # target/bundle/Hepatis.app, sandboxed
+scripts/bundle.sh                      # target/bundle/Hepatis.app; SANDBOX=1 for the App Sandbox
 ```
 
 `bundle.sh` signs ad hoc unless `SIGN_IDENTITY` names a certificate; with
-`PROVISIONING_PROFILE` and `INSTALLER_IDENTITY` it makes the `.pkg` for
+`SANDBOX=1`, `PROVISIONING_PROFILE` and `INSTALLER_IDENTITY` it makes the `.pkg` for
 App Store Connect. Each CI run on `main` uploads `Hepatis.zip`.
 
 The history and `settings.toml` are in
-`~/Library/Containers/dev.corporis.hepatis/Data/Library/Application Support/dev.corporis.hepatis`
-for the sandboxed app, and in `~/Library/Application Support/dev.corporis.hepatis`
-under `cargo run`.
+`~/Library/Application Support/dev.corporis.hepatis`, and for a sandboxed build in
+`~/Library/Containers/dev.corporis.hepatis/Data/Library/Application Support/dev.corporis.hepatis`.
+Neither reads the other's: to change over, quit Hepatis and copy the folder.
 
 ## Layout
 

@@ -33,10 +33,11 @@ is an assumption the code makes.
 - **Reading a web archive in the sandbox.** It can run to tens of megabytes;
   only its main address is wanted. Whether that is cheap enough on each copy
   is to be measured.
-- **Sandbox: decided, on.** Hepatis goes to the Mac App Store, so it is
-  sandboxed (`bundle/Hepatis.entitlements`), as Maccy is. Its data lives in
-  the container; an app for the ignore list is picked through an open panel.
-- **Updates: decided, the App Store's.** No Sparkle and no "check for
+- **Sandbox: decided, off** (2026-12-24). Hepatis does not go to the Mac App
+  Store. `SANDBOX=1 scripts/bundle.sh` still makes a sandboxed app, with its
+  data in the container (`bundle/Hepatis.entitlements`). Either way an app
+  for the ignore list is picked through an open panel.
+- **Updates.** Were to be the App Store's. No Sparkle and no "check for
   updates" in General.
 - **Icons: decided.** The app icon and the menu bar icon come from the
   Hepatis logo (`assets/`).

@@ -24,7 +24,7 @@
 ## Copy now, paste whenever
 
 Hepatis lives in the menu bar and keeps what you copy: text, rich text, images,
-files and colours. Press **⌥V**, and the history opens under the pointer.
+files and colours. Press **⇧⌘V**, and the history opens under the pointer.
 Press **⌘1** to **⌘9** for the latest copies, **Enter** to copy one back, or
 **⌥Enter** to paste it straight into the app in front.
 Click the menu bar icon to open history. Right-click for Settings, About and Quit.
@@ -66,7 +66,6 @@ with a click.
 
 - **Local history.** Hepatis stores history on disk. Installed scripts run with your account permissions and receive the matching action’s data.
 - **Passwords are never recorded.** Copies that password managers mark as concealed or transient are skipped, and you can ignore any app or type.
-- **Sandboxed**, as an App Store app must be.
 - **Open source.** MIT, written natively in Rust with [GPUI](https://www.gpui.rs).
 
 <p align="center">
@@ -77,7 +76,7 @@ with a click.
 
 | Key | Does |
 |---|---|
-| ⌥V | Open the history (global) |
+| ⇧⌘V | Open the history (global) |
 | ⇧⌘C | Run post-copy hooks on the current copy |
 | Type | Search |
 | ⌘1 … ⌘9 | Copy that item |

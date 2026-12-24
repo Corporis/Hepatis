@@ -1,10 +1,12 @@
 #!/bin/sh
-# Builds Hepatis.app in target/bundle, sandboxed and signed.
+# Builds and signs Hepatis.app in target/bundle.
 #
 #   scripts/bundle.sh                 arm64 build, signed ad hoc, for testing
 #   UNIVERSAL=1 scripts/bundle.sh     arm64 + x86_64 in one binary
+#   SANDBOX=1 scripts/bundle.sh       in the App Sandbox, with a history of
+#                                     its own in the container
 #
-# For the App Store set SIGN_IDENTITY ("Apple Distribution: …"),
+# For the App Store set SANDBOX=1, SIGN_IDENTITY ("Apple Distribution: …"),
 # PROVISIONING_PROFILE (the .provisionprofile) and INSTALLER_IDENTITY
 # ("3rd Party Mac Developer Installer: …"); a Hepatis.pkg is then made
 # beside the app, ready for Transporter. BUILD sets CFBundleVersion.
@@ -14,6 +16,11 @@ cd "$(dirname "$0")/.."
 VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
 BUILD=${BUILD:-$(git rev-list --count HEAD 2>/dev/null || echo 1)}
 SIGN_IDENTITY=${SIGN_IDENTITY:--}
+SANDBOX=${SANDBOX:-0}
+if [ -n "${INSTALLER_IDENTITY:-}" ] && [ "$SANDBOX" != 1 ]; then
+    echo "bundle.sh: a package for the App Store needs SANDBOX=1" >&2
+    exit 2
+fi
 APP=target/bundle/Hepatis.app
 
 if [ "${UNIVERSAL:-0}" = 1 ]; then
@@ -41,8 +48,11 @@ if [ -n "${PROVISIONING_PROFILE:-}" ]; then
     cp "$PROVISIONING_PROFILE" "$APP/Contents/embedded.provisionprofile"
 fi
 
-codesign --force --options runtime --timestamp=none \
-    --entitlements bundle/Hepatis.entitlements --sign "$SIGN_IDENTITY" "$APP"
+set --
+if [ "$SANDBOX" = 1 ]; then
+    set -- --entitlements bundle/Hepatis.entitlements
+fi
+codesign --force --options runtime --timestamp=none "$@" --sign "$SIGN_IDENTITY" "$APP"
 codesign --verify --strict "$APP"
 echo "built $APP ($VERSION, $BUILD)"
 

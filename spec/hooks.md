@@ -13,7 +13,7 @@ outside the app sandbox. Only install scripts you trust.
 | `pre-paste` | Before Hepatis prepares a paste from history |
 | `post-paste` | After Hepatis posts the paste keystroke to the foreground app |
 
-⌥V opens history. Ordinary copies and repeated ⌘C never run post-copy.
+⇧⌘V opens history. Ordinary copies and repeated ⌘C never run post-copy.
 The shortcut does not simulate another copy or fall back to an older row.
 Hepatis cannot intercept the internal copy or paste operations of other apps.
 

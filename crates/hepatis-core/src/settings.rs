@@ -135,7 +135,7 @@ impl Default for Settings {
     fn default() -> Self {
         let all = [&pasteboard::FILES[..], &pasteboard::IMAGES[..], &pasteboard::TEXT[..]];
         Self {
-            popup_shortcut: Shortcut::new(Key::Char('v'), Mods::OPTION),
+            popup_shortcut: Shortcut::new(Key::Char('v'), Mods::COMMAND | Mods::SHIFT),
             pin_shortcut: Shortcut::new(Key::Char('p'), Mods::OPTION),
             delete_shortcut: Shortcut::new(Key::Delete, Mods::OPTION),
             preview_shortcut: Shortcut::new(Key::Space, Mods::CONTROL),
@@ -188,8 +188,7 @@ impl Settings {
         let table: toml::Table = toml::from_str(text)?;
         let migrate = !table.contains_key("post_copy_shortcut");
         let mut settings: Settings = table.try_into()?;
-        if migrate && matches!(settings.popup_shortcut.to_string().as_str(), "⇧⌘V" | "⇧⌘C")
-        {
+        if migrate && settings.popup_shortcut.to_string() == "⇧⌘C" {
             settings.popup_shortcut = Settings::default().popup_shortcut;
         }
         settings.clamp();
@@ -251,14 +250,14 @@ mod tests {
     #[test]
     fn history_and_post_copy_shortcuts() {
         let s = Settings::default();
-        assert_eq!(s.popup_shortcut.to_string(), "⌥V");
+        assert_eq!(s.popup_shortcut.to_string(), "⇧⌘V");
         assert_eq!(s.post_copy_shortcut.to_string(), "⇧⌘C");
     }
 
     #[test]
     fn legacy_defaults_migrate_once() {
         let old = Settings::from_toml("popup_shortcut = \"⇧⌘C\"\n").unwrap();
-        assert_eq!(old.popup_shortcut.to_string(), "⌥V");
+        assert_eq!(old.popup_shortcut.to_string(), "⇧⌘V");
         let own = Settings::from_toml("popup_shortcut = \"⌥⌘V\"\n").unwrap();
         assert_eq!(own.popup_shortcut.to_string(), "⌥⌘V");
         // Saved since: what the user chose stays, even ⇧⌘C.
