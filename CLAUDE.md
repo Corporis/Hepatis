@@ -21,7 +21,7 @@ icons), without Shortcuts: the same popup layout, measures, strings, keys.
   `cargo check --target aarch64-apple-darwin -p hepatis` type-checks it once
   an empty `stitched_shaders.metal` exists in gpui_apple's build output.
 - A behaviour that differs from Maccy is a bug unless `spec/` says why.
-- GPUI stays on zed tag v1.32.0, the same as Cordis and Oculi.
+- GPUI stays on the commit Zed v1.33.0 is built with, the same as Cordis and Oculi.
 - `hepatis-core` never depends on gpui or objc2; the gate checks it.
 - No empty crates; a crate appears when it has work.
 - A feature is done when its `spec/features.toml` entry says so, with evidence.

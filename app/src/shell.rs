@@ -10,8 +10,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use global_hotkey::hotkey::HotKey;
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use gpui::{
-    ActivationPolicy, App, AppContext, Bounds, Global, WindowBackgroundAppearance, WindowBounds,
-    WindowHandle, WindowKind, WindowOptions, point, px, size,
+    ActivationPolicy, App, AppContext, Bounds, Global, Window, WindowBackgroundAppearance,
+    WindowBounds, WindowKind, WindowOptions, point, px, size,
 };
 use hepatis_core::app::EditorContent;
 use hepatis_core::capture::{self, Decision};
@@ -33,6 +33,7 @@ use tray_icon::{
     menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem},
 };
 
+use crate::corporis_window::{Slot, open_window};
 use crate::hotkey;
 use crate::images::{Icons, Images, Symbols};
 use crate::popup::{self, Popup};
@@ -61,7 +62,7 @@ pub struct Shell {
     pub app: hepatis_core::App,
     pub metrics: Metrics,
     pub accent: Option<(f32, f32, f32)>,
-    popup: Option<WindowHandle<Popup>>,
+    popup: Slot<Popup>,
     /// The clear alert is up; the popup stays although it lost the keyboard.
     pub confirming: bool,
     settings_path: PathBuf,
@@ -71,7 +72,7 @@ pub struct Shell {
     tray: Option<TrayIcon>,
     hotkeys: Option<GlobalHotKeyManager>,
     bound: Bound,
-    settings: Option<WindowHandle<SettingsView>>,
+    settings: Slot<SettingsView>,
     hooks_running: bool,
     pub hook_folder: PathBuf,
     pub images: Images,
@@ -90,7 +91,7 @@ pub(crate) fn headless(app: hepatis_core::App, dir: &std::path::Path) -> Shell {
         app,
         metrics: Metrics::for_macos(desktop::os_major()),
         accent: None,
-        popup: None,
+        popup: Slot::Empty,
         confirming: false,
         settings_path: dir.join("settings.toml"),
         change_count: 0,
@@ -98,7 +99,7 @@ pub(crate) fn headless(app: hepatis_core::App, dir: &std::path::Path) -> Shell {
         tray: None,
         hotkeys: None,
         bound: Bound::default(),
-        settings: None,
+        settings: Slot::Empty,
         hooks_running: false,
         hook_folder: dir.join("hooks"),
         images: Images::default(),
@@ -230,7 +231,7 @@ pub fn run() {
             app,
             metrics: Metrics::for_macos(desktop::os_major()),
             accent: desktop::accent(),
-            popup: None,
+            popup: Slot::Empty,
             confirming: false,
             settings_path,
             // What is on the pasteboard at launch is not recorded.
@@ -239,7 +240,7 @@ pub fn run() {
             tray: Some(tray),
             hotkeys,
             bound,
-            settings: None,
+            settings: Slot::Empty,
             hooks_running: false,
             hook_folder: hooks::folder(),
             images: Images::default(),
@@ -293,7 +294,7 @@ pub fn run() {
 /// closes, or cycles while its modifiers are still held.
 fn hotkey_pressed(cx: &mut App) -> Vec<Effect> {
     let shell = shell(cx);
-    if shell.popup.is_none() {
+    if shell.popup.window().is_none() {
         return shell.app.hotkey_pressed();
     }
     let shortcut = shell.app.settings.popup_shortcut;
@@ -378,7 +379,11 @@ pub fn change_settings(cx: &mut App, change: impl FnOnce(&mut Settings)) {
 }
 
 fn open_settings(cx: &mut App) {
-    let existing = shell(cx).settings;
+    let slot = &shell(cx).settings;
+    if matches!(slot, Slot::Opening(_)) {
+        return;
+    }
+    let existing = slot.window();
     if crate::corporis_window::activate(existing, cx) {
         return;
     }
@@ -389,12 +394,13 @@ fn open_settings(cx: &mut App) {
         opaque: true,
         traffic_lights: Some((16., 18.)),
     };
-    match options.open(cx, SettingsView::new) {
-        Ok(window) => {
-            shell(cx).settings = Some(window);
-        }
-        Err(error) => eprintln!("hepatis: cannot open the settings: {error}"),
-    }
+    let opening = options.open(cx, SettingsView::new, |opened, cx| {
+        shell(cx).settings = opened.map(Slot::Open).unwrap_or_else(|error| {
+            eprintln!("hepatis: cannot open the settings: {error}");
+            Slot::Empty
+        });
+    });
+    shell(cx).settings = Slot::Opening(opening);
 }
 
 fn tray(commands: async_channel::Sender<Command>) -> Result<TrayIcon, Box<dyn std::error::Error>> {
@@ -548,7 +554,7 @@ fn save_settings(cx: &mut App) {
 
 /// Redraws the popup and makes it as tall as its list.
 pub fn refresh(cx: &mut App) {
-    if let Some(popup) = shell(cx).popup {
+    if let Some(popup) = shell(cx).popup.window() {
         let _ = popup.update(cx, |popup, window, cx| {
             popup.fit(window, cx);
             cx.notify();
@@ -611,7 +617,7 @@ pub fn perform(effects: Vec<Effect>, cx: &mut App) {
                 cx.quit();
             }
             Effect::ScrollTo(id) => {
-                if let Some(popup) = shell(cx).popup {
+                if let Some(popup) = shell(cx).popup.window() {
                     let _ = popup.update(cx, |popup, _, cx| popup.scroll_to(id, cx));
                 }
             }
@@ -715,7 +721,7 @@ fn write_with_hooks(item: hepatis_core::item::Item, data: Vec<Data>, paste: bool
 
 fn confirm(entry: Entry, cx: &mut App) {
     // Asked from nowhere to show the alert on: nothing is cleared.
-    let Some(popup) = shell(cx).popup else { return };
+    let Some(popup) = shell(cx).popup.window() else { return };
     let Some(view) = popup.read(cx).ok().and_then(|popup| popup.ns_view()) else { return };
     shell(cx).confirming = true;
     let (answer, answered) = async_channel::bounded(1);
@@ -747,7 +753,7 @@ fn confirm(entry: Entry, cx: &mut App) {
 
 /// The item editor, a sheet on the popup; Done keeps what changed.
 fn edit(id: i64, cx: &mut App) {
-    let Some(popup) = shell(cx).popup else { return };
+    let Some(popup) = shell(cx).popup.window() else { return };
     let Some(view) = popup.read(cx).ok().and_then(|popup| popup.ns_view()) else { return };
     let Some(spec) = shell(cx).app.editor().filter(|editor| editor.id == id) else { return };
     shell(cx).confirming = true;
@@ -804,7 +810,7 @@ fn edit(id: i64, cx: &mut App) {
 }
 
 fn open(position: PopupPosition, cx: &mut App) {
-    if shell(cx).popup.is_some() {
+    if !matches!(shell(cx).popup, Slot::Empty) {
         return;
     }
     let screens = desktop::screens();
@@ -847,15 +853,15 @@ fn open(position: PopupPosition, cx: &mut App) {
         window_background: WindowBackgroundAppearance::Blurred,
         ..Default::default()
     };
-    let opened = cx.open_window(options, |window, cx| {
+    let build = |window: &mut Window, cx: &mut App| {
         let view = cx.new(|cx| Popup::new(window, cx));
         window.focus(&view.read(cx).focus_handle(), cx);
         view
-    });
-    match opened {
+    };
+    let opening = open_window(options, cx, build, |opened, cx| match opened {
         Ok(handle) => {
             let shell = shell(cx);
-            shell.popup = Some(handle);
+            shell.popup = Slot::Open(handle);
             shell.accent = desktop::accent();
             let mut effects = shell.app.opened();
             // The shortcut's modifiers may be up already; then the next
@@ -863,16 +869,28 @@ fn open(position: PopupPosition, cx: &mut App) {
             effects.extend(shell.app.mods_changed(desktop::mods()));
             perform(effects, cx);
         }
-        Err(error) => eprintln!("hepatis: cannot open the popup: {error}"),
-    }
+        Err(error) => {
+            let shell = shell(cx);
+            shell.popup = Slot::Empty;
+            shell.app.closed();
+            eprintln!("hepatis: cannot open the popup: {error}");
+        }
+    });
+    shell(cx).popup = Slot::Opening(opening);
 }
 
 pub fn close(cx: &mut App) {
     let shell = shell(cx);
-    let Some(popup) = shell.popup.take() else { return };
+    // Emptied while it is still opening, it never opens.
+    let slot = std::mem::replace(&mut shell.popup, Slot::Empty);
+    if matches!(slot, Slot::Empty) {
+        return;
+    }
     shell.app.closed();
     shell.confirming = false;
-    let _ = popup.update(cx, |_, window, _| window.remove_window());
+    if let Some(popup) = slot.window() {
+        let _ = popup.update(cx, |_, window, _| window.remove_window());
+    }
 }
 
 /// Runs the hook runs whose time has come, one after another, off the main
@@ -926,7 +944,7 @@ pub fn run_due_hooks(cx: &mut App) {
 
 /// Redraws the settings window, if open: the hooks may have moved on.
 pub fn refresh_settings(cx: &mut App) {
-    if let Some(window) = shell(cx).settings {
+    if let Some(window) = shell(cx).settings.window() {
         let _ = window.update(cx, |_, _, cx| cx.notify());
     }
 }

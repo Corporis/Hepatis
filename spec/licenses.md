@@ -9,7 +9,7 @@ The menu bar icon and the magnifying glass are drawn in this repository.
 
 | Dependency | Licence | Used for |
 |---|---|---|
-| gpui, gpui_platform (zed v1.32.0) | Apache-2.0 | the popup |
+| gpui, gpui_platform (as in Zed v1.33.0) | Apache-2.0 | the popup |
 | objc2, objc2-foundation, objc2-app-kit | MIT | pasteboard, screens, accent colour |
 | tray-icon | MIT OR Apache-2.0 | the menu bar icon |
 | global-hotkey | MIT OR Apache-2.0 | the popup shortcut |
